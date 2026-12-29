@@ -10,7 +10,7 @@ import org.slf4j.LoggerFactory;
 
 final class Settings {
     private static final Gson JSON=new GsonBuilder().setPrettyPrinting().create();
-    boolean enabled=true, directions=false, washout=true, boundaries=true;
+    boolean enabled=true, directions=true, washout=true, boundaries=true, summary=true, renewable=true;
     int opacity=40, radius=12, depth=6;
     static Settings load(Path file) {
         if (Files.isRegularFile(file)) try {

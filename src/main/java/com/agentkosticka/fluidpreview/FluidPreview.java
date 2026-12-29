@@ -38,22 +38,30 @@ public final class FluidPreview implements ClientModInitializer {
     static final Set<WaterSpread.Pos> DAMS=new LinkedHashSet<>();
     static WaterSpread.Result result=WaterSpread.Result.EMPTY;
     static WaterSpread.Pos source, pinned;
+    static ForecastSurface.Guide guide;
+    private static WaterSpread.Result inspectedResult;
+    private static WaterSpread.Pos inspectedCell;
     private static KeyMapping pin, dam;
     private static ClientLevel lastLevel;
     private static int refresh;
+    private static WaterSpread survey,withoutBarriers;
+    private static WaterSpread.Result completedPlan;
+    static BarrierComparison comparison=BarrierComparison.NONE;
+    static final long SURVEY_SLICE_NS=2_000_000L;
 
     public void onInitializeClient() {
         var group=KeyMapping.Category.register(Identifier.fromNamespaceAndPath("fluid-preview","main"));
         pin=key("pin",group); dam=key("dam",group);
+        ForecastHud.register();
         ClientTickEvents.END_CLIENT_TICK.register(FluidPreview::tick);
     }
     private static KeyMapping key(String id, KeyMapping.Category group) {
         return KeyMappingHelper.registerKeyMapping(new KeyMapping("key.fluid-preview."+id,InputConstants.UNKNOWN.getValue(),group));
     }
     static List<KeyMapping> keys() { return List.of(pin,dam); }
-    static void invalidate() { refresh=0; }
+    static void invalidate() { refresh=0; survey=null; withoutBarriers=null; completedPlan=null; comparison=BarrierComparison.NONE; guide=null; inspectedResult=null; inspectedCell=null; }
     static void clear() {
-        pinned=null; source=null; DAMS.clear(); result=WaterSpread.Result.EMPTY; refresh=0;
+        pinned=null; source=null; DAMS.clear(); result=WaterSpread.Result.EMPTY; invalidate();
     }
     private static boolean pressed(KeyMapping key) {
         boolean any=false; while (key.consumeClick()) any=true; return any;
@@ -78,20 +86,54 @@ public final class FluidPreview implements ClientModInitializer {
             var p=Terrain.pos(hit.getBlockPos().relative(hit.getDirection()));
             if (!p.equals(pinned) && Math.abs(p.x()-pinned.x())<=CONFIG.radius &&
                     Math.abs(p.z()-pinned.z())<=CONFIG.radius && p.y()<=pinned.y() && p.y()>=pinned.y()-CONFIG.depth) {
-                if (DAMS.remove(p)) invalidate();
+                if (DAMS.remove(p)) { result=WaterSpread.Result.EMPTY; invalidate(); }
                 else if (DAMS.size()<16 && Terrain.classify(mc.level,Terrain.block(p),mc.level.getBlockState(Terrain.block(p))).admitsFlow()) {
-                    DAMS.add(p); invalidate();
+                    DAMS.add(p); result=WaterSpread.Result.EMPTY; invalidate();
                 } else if (DAMS.size()>=16) say(mc,"dam_limit");
             }
         }
         var next=pinned!=null?pinned:target;
-        if (next==null) { result=WaterSpread.Result.EMPTY; source=null; return; }
-        if (next.equals(source) && --refresh>0) return;
-        source=next; refresh=10;
-        if (mc.level.environmentAttributes().getValue(EnvironmentAttributes.WATER_EVAPORATES,Terrain.block(next))) {
-            result=WaterSpread.Result.EMPTY; return;
+        if (next==null) { result=WaterSpread.Result.EMPTY; source=null; invalidate(); return; }
+        if (!next.equals(source)) { source=next; result=WaterSpread.Result.EMPTY; invalidate(); }
+        if (survey==null) {
+            if (--refresh>0) { inspect(mc); return; }
+            if (mc.level.environmentAttributes().getValue(EnvironmentAttributes.WATER_EVAPORATES,Terrain.block(next))) {
+                result=WaterSpread.Result.EMPTY; refresh=10; return;
+            }
+            var terrain=new Terrain(mc.level,mc.player);
+            WaterSpread.View view=terrain;
+            if(!DAMS.isEmpty()) {
+                var sampled=new java.util.HashMap<WaterSpread.Pos,WaterSpread.Cell>();
+                view=p->{var cell=sampled.get(p);if(cell!=null)return cell;
+                    if(sampled.size()>=1600)return WaterSpread.Cell.of(WaterSpread.Type.UNKNOWN);
+                    cell=terrain.read(p);sampled.put(p,cell);return cell;};
+                withoutBarriers=new WaterSpread(view,next,CONFIG.radius,CONFIG.depth,Set.of(),CONFIG.renewable);
+            }
+            survey=new WaterSpread(view,next,CONFIG.radius,CONFIG.depth,DAMS,CONFIG.renewable);
         }
-        result=WaterSpread.predict(new Terrain(mc.level,mc.player,DAMS),next,CONFIG.radius,CONFIG.depth);
+        long deadline=System.nanoTime()+SURVEY_SLICE_NS;
+        if(completedPlan==null)completedPlan=survey.advance(deadline);
+        if(completedPlan!=null) {
+            var alternative=withoutBarriers==null?null:withoutBarriers.advance(deadline);
+            if(withoutBarriers==null || alternative!=null) {
+                var compare=alternative==null?BarrierComparison.NONE:BarrierComparison.between(alternative,completedPlan,DAMS);
+                if(!completedPlan.equals(result)||!compare.equals(comparison))result=completedPlan;
+                comparison=compare;completedPlan=null;survey=null;withoutBarriers=null;refresh=10;
+            }
+        }
+        inspect(mc);
+    }
+    private static void inspect(Minecraft mc) {
+        if (pinned==null || !CONFIG.directions || result.wet().isEmpty()) {
+            guide=null; inspectedCell=null; inspectedResult=null; return;
+        }
+        var player=mc.player;var eye=player.getEyePosition();var v=player.getViewVector(1);
+        var hit=player.pick(24,1,false);
+        double length=hit.getType()==HitResult.Type.MISS?24:Math.min(24,eye.distanceTo(hit.getLocation()));
+        var cell=ForecastSurface.inspect(result,eye.x,eye.y,eye.z,v.x,v.y,v.z,length);
+        if(inspectedResult!=result || !java.util.Objects.equals(cell,inspectedCell)) {
+            inspectedResult=result;inspectedCell=cell;guide=cell==null?null:ForecastSurface.trace(result,cell);
+        }
     }
     private static ItemStack bucket(Minecraft mc) {
         var main=mc.player.getMainHandItem();
@@ -133,5 +175,8 @@ public final class FluidPreview implements ClientModInitializer {
                 next.getBlock() instanceof LiquidBlockContainer c && c.canPlaceLiquid(mc.player,mc.level,adjacent,next,Fluids.WATER.getSource())
                 ? Terrain.pos(adjacent):null;
     }
-    private static void say(Minecraft mc,String key) { mc.player.sendSystemMessage(Component.translatable("fluid-preview.notice."+key)); }
+    private static void say(Minecraft mc,String key) {
+        if(CONFIG.summary && (key.equals("pin")||key.equals("unpin")))return;
+        mc.gui.hud.setOverlayMessage(Component.translatable("fluid-preview.notice."+key),false);
+    }
 }

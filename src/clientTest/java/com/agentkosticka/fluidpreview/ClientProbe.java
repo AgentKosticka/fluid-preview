@@ -26,8 +26,20 @@ import net.minecraft.world.phys.Vec3;
 public final class ClientProbe implements ClientModInitializer {
     private static int frames;
     public static void rendered() { frames++; }
+    private static final long[] timings=new long[32768];
+    private static int measured;
+    public static void slice(long nanos){if(measured<timings.length)timings[measured++]=nanos;}
+    private static String timing() {
+        var times=java.util.Arrays.copyOf(timings,measured);java.util.Arrays.sort(times);
+        return measured==0?"no visible survey":measured+" visible survey slices; median "+
+            times[measured/2]/1000+" us, p95 "+times[Math.min(measured-1,measured*95/100)]/1000+" us, max "+times[measured-1]/1000+" us";
+    }
     private final String[] cases={"flat floor","nearest drop","slab over one outlet","two-height spill","redstone washout","drop below the source","waterlogged slab source","two equally close outlets","source over open air"};
     private boolean started;
+    private final MergeProbe merges=new MergeProbe();
+    private final VisualProbe visual=new VisualProbe();
+    private final BarrierProbe barriers=new BarrierProbe();
+    private boolean handsDone,mergesDone,visualDone;
     private int index,tick,waited,keyStage,handStage,handTicks;
     private com.mojang.blaze3d.platform.InputConstants.Key pinKey,damKey;
     private BlockPos base;
@@ -45,9 +57,19 @@ public final class ClientProbe implements ClientModInitializer {
         }
         if (mc.level==null || mc.player==null || mc.gui.screen()!=null) return;
         var server=mc.getSingleplayerServer(); if (server==null || server.isPublished()) throw new AssertionError("Local integrated world required");
+        if ("visual".equals(System.getProperty("fluid.preview.probe"))) {
+            if(!visualDone)visualDone=visual.tick(mc);
+            else if(barriers.tick(mc)){System.out.println("FLUID PREVIEW PASS visual workflow | "+timing());mc.stop();}return;
+        }
+        if ("merges".equals(System.getProperty("fluid.preview.probe"))) {
+            if(merges.tick(mc)) {System.out.println("FLUID PREVIEW PASS native merge suite");mc.stop();}return;
+        }
         if (index==cases.length) {
-            if (testHands(mc)) {
-                System.out.println("FLUID PREVIEW PASS "+passed+" | rendered "+frames+" frames | bucket eligibility passed");
+            if(!handsDone) handsDone=testHands(mc);
+            else if(!mergesDone) mergesDone=merges.tick(mc);
+            else if(!visualDone)visualDone=visual.tick(mc);
+            else if(barriers.tick(mc)) {
+                System.out.println("FLUID PREVIEW PASS "+passed+" | rendered "+frames+" frames | bucket eligibility passed | "+timing());
                 mc.stop();
             }
             return;

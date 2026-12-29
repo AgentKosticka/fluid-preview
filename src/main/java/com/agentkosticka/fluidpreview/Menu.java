@@ -23,10 +23,14 @@ public final class Menu implements ModMenuApi {
             display.addEntry(e.startIntSlider(t("opacity"),s.opacity,0,100).setDefaultValue(40)
                     .setTextGetter(v->Component.literal(v+"%")).setSaveConsumer(v->s.opacity=v).build());
             display.addEntry(e.startBooleanToggle(t("washout"),s.washout).setDefaultValue(true).setSaveConsumer(v->s.washout=v).build());
-            display.addEntry(e.startBooleanToggle(t("directions"),s.directions).setDefaultValue(false)
+            display.addEntry(e.startBooleanToggle(t("directions"),s.directions).setDefaultValue(true)
                     .setTooltip(t("directions.tip")).setSaveConsumer(v->s.directions=v).build());
             display.addEntry(e.startBooleanToggle(t("boundaries"),s.boundaries).setDefaultValue(true)
                     .setTooltip(t("boundaries.tip")).setSaveConsumer(v->s.boundaries=v).build());
+            display.addEntry(e.startBooleanToggle(t("summary"),s.summary).setDefaultValue(true)
+                    .setSaveConsumer(v->s.summary=v).build());
+            display.addEntry(e.startBooleanToggle(t("renewable"),s.renewable).setDefaultValue(true)
+                    .setTooltip(t("renewable.tip")).setSaveConsumer(v->s.renewable=v).build());
             display.addEntry(e.startIntSlider(t("radius"),s.radius,4,16).setDefaultValue(12).setSaveConsumer(v->s.radius=v).build());
             display.addEntry(e.startIntSlider(t("depth"),s.depth,1,12).setDefaultValue(6).setSaveConsumer(v->s.depth=v).build());
             controls.addEntry(e.startTextDescription(t("controls.tip")).build());

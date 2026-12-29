@@ -1,6 +1,6 @@
 package com.agentkosticka.fluidpreview;
 
-import java.util.Set;
+
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
@@ -18,9 +18,9 @@ final class Terrain implements WaterSpread.View {
     private final ClientLevel world;
     private final LocalPlayer player;
     private final Vec3 eye;
-    private final Set<WaterSpread.Pos> barriers;
-    Terrain(ClientLevel world, LocalPlayer player, Set<WaterSpread.Pos> barriers) {
-        this.world=world; this.player=player; this.eye=player.getEyePosition(); this.barriers=barriers;
+
+    Terrain(ClientLevel world, LocalPlayer player) {
+        this.world=world; this.player=player; this.eye=player.getEyePosition();
     }
     static WaterSpread.Pos pos(BlockPos p) { return new WaterSpread.Pos(p.getX(),p.getY(),p.getZ()); }
     static BlockPos block(WaterSpread.Pos p) { return new BlockPos(p.x(),p.y(),p.z()); }
@@ -30,7 +30,6 @@ final class Terrain implements WaterSpread.View {
         if (!world.isInsideBuildHeight(p) || !world.hasChunkAt(p) || !world.getWorldBorder().isWithinBounds(p))
             return WaterSpread.Cell.of(WaterSpread.Type.UNKNOWN);
         if (!surveyed(p)) return WaterSpread.Cell.of(WaterSpread.Type.UNKNOWN);
-        if (barriers.contains(k)) return WaterSpread.Cell.of(WaterSpread.Type.WALL);
         return classify(world,p,world.getBlockState(p));
     }
 
@@ -52,27 +51,38 @@ final class Terrain implements WaterSpread.View {
     }
 
     static WaterSpread.Cell classify(net.minecraft.world.level.BlockGetter level, BlockPos p, BlockState state) {
-        if (!state.getFluidState().isEmpty()) return WaterSpread.Cell.of(WaterSpread.Type.EXISTING_FLUID);
-        if (state.isAir()) return WaterSpread.Cell.of(WaterSpread.Type.AIR);
-        if (state.getBlock() instanceof LiquidBlockContainer c) {
-            // In 26.4.1 dry slabs take a source from a bucket, not horizontal flowing water.
-            // Non-vanilla containers that accept flowing water require their own state model.
-            if (c.canPlaceLiquid(null,level,p,state,Fluids.WATER.getFlowing(7)))
-                return WaterSpread.Cell.of(WaterSpread.Type.UNKNOWN);
-            if (!c.canPlaceLiquid(null,level,p,state,Fluids.WATER.getSource()))
-                return WaterSpread.Cell.of(WaterSpread.Type.WALL);
-            return withShape(level,p,state,WaterSpread.Type.CONTAINER);
+        var fluid=state.getFluidState();
+        if (!fluid.isEmpty() && fluid.getType()!=Fluids.WATER)
+            return WaterSpread.Cell.of(WaterSpread.Type.EXISTING_FLUID);
+        int water=fluid.isEmpty()?0:fluid.isSource()?WaterSpread.SOURCE:fluid.isFalling()?WaterSpread.FALL:fluid.getAmount();
+        var type=WaterSpread.Type.WALL;
+        if (state.isAir() || state.getBlock() instanceof net.minecraft.world.level.block.LiquidBlock)
+            type=WaterSpread.Type.AIR;
+        else if (water!=0) type=WaterSpread.Type.CONTAINER;
+        else if (state.getBlock() instanceof LiquidBlockContainer c) {
+            // Vanilla waterlogs a slab with a source, not a passing horizontal stream.
+            if (c.canPlaceLiquid(null,level,p,state,Fluids.WATER.getFlowing(7))) type=WaterSpread.Type.UNKNOWN;
+            else if (c.canPlaceLiquid(null,level,p,state,Fluids.WATER.getSource())) type=WaterSpread.Type.CONTAINER;
+        } else if (state.is(BlockTags.WASHED_AWAY_BY_FLUIDS)) type=WaterSpread.Type.WASHABLE;
+        if(state.is(net.minecraft.world.level.block.Blocks.BLUE_ICE))type=WaterSpread.Type.BLUE_ICE;
+        int open=63;
+        WaterSpread.PartialShape boundary=null;
+        if(type!=WaterSpread.Type.AIR) {
+            var shape=state.getCollisionShape(level,p);
+            if(!shape.isEmpty()) {
+                if(shape!=Shapes.block())boundary=new Boundary(shape);
+                open=0;
+                for(var side:WaterSpread.Step.values())
+                    if (!Shapes.mergedFaceOccludes(shape,Shapes.empty(),Direction.valueOf(side.name())))
+                        open|=1<<side.ordinal();
+            }
         }
-        if (state.is(BlockTags.WASHED_AWAY_BY_FLUIDS)) return withShape(level,p,state,WaterSpread.Type.WASHABLE);
-        return WaterSpread.Cell.of(WaterSpread.Type.WALL);
+        return new WaterSpread.Cell(type,open,water,state.isSolid(),state.is(BlockTags.BLOCKS_FLUID_FLOW),boundary);
     }
-
-    private static WaterSpread.Cell withShape(net.minecraft.world.level.BlockGetter level, BlockPos p, BlockState state, WaterSpread.Type type) {
-        var shape=state.getCollisionShape(level,p);
-        if (shape.isEmpty()) return WaterSpread.Cell.of(type);
-        int open=0;
-        for(var side:WaterSpread.Step.values()) if (!Shapes.mergedFaceOccludes(shape,Shapes.empty(),Direction.valueOf(side.name())))
-            open|=1<<side.ordinal();
-        return new WaterSpread.Cell(type,open);
+    // Two individually open half-faces can close a passage together.
+    private record Boundary(net.minecraft.world.phys.shapes.VoxelShape shape) implements WaterSpread.PartialShape {
+        public boolean seals(WaterSpread.Step side,WaterSpread.PartialShape other) {
+            return other instanceof Boundary b && Shapes.mergedFaceOccludes(shape,b.shape,Direction.valueOf(side.name()));
+        }
     }
 }
