@@ -13,7 +13,7 @@
   "fluid-preview.config.directions": "Show spread arrows",
   "fluid-preview.config.directions.tip": "Show which step reaches a block. Arrows do not predict item movement.",
   "fluid-preview.config.boundaries": "Mark uncertain flow",
-  "fluid-preview.config.boundaries.tip": "Amber outlines mark water whose route depends on terrain outside the preview or another fluid.",
+  "fluid-preview.config.boundaries.tip": "An amber outline or corner marks water whose route depends on unseen terrain or another fluid.",
   "fluid-preview.config.radius": "Horizontal range (blocks)",
   "fluid-preview.config.depth": "Drop depth (blocks)",
   "fluid-preview.config.controls.tip": "The preview follows your water bucket. Pin the source to aim elsewhere, then toggle a temporary barrier where a block would go. Unpin or put the bucket away to clear it."

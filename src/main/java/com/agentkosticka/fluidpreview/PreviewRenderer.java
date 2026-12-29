@@ -26,6 +26,13 @@ public final class PreviewRenderer {
                 int outline=origin ? 0xe7fbff : cell.atRisk() && config.washout ? 0xff6d5f : 0xf1ba4d;
                 Gizmos.cuboid(bounds.inflate(.001),GizmoStyle.stroke(color(outline,Math.min(255,a*2)),origin?2:1));
             }
+            if (caution && (origin || cell.atRisk() && config.washout)) {
+                // Keep the source or washout outline; mark uncertainty inside its top face.
+                Vec3 corner=new Vec3(p.x()+.13,p.y()+h+.005,p.z()+.13);
+                int amber=color(0xf1ba4d,Math.min(255,a*2));
+                Gizmos.line(corner,corner.add(.35,0,0),amber,2);
+                Gizmos.line(corner,corner.add(0,0,.35),amber,2);
+            }
             if (config.directions && cell.from()!=null) {
                 var d=cell.from(); Vec3 v=new Vec3(d.x,d.y,d.z).scale(.22);
                 Vec3 c=new Vec3(p.x()+.5,p.y()+(cell.falling()?.53:h+.01),p.z()+.5);

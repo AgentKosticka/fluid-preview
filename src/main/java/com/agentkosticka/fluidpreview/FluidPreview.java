@@ -13,12 +13,20 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.tags.ItemTags;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.attribute.EnvironmentAttributes;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.AbstractCauldronBlock;
 import net.minecraft.world.level.block.LiquidBlockContainer;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
@@ -54,7 +62,7 @@ public final class FluidPreview implements ClientModInitializer {
         boolean pinClick=pressed(pin), damClick=pressed(dam);
         if (lastLevel!=mc.level) { clear(); lastLevel=mc.level; }
         if (mc.level==null || mc.player==null || mc.player.isSpectator() || !CONFIG.enabled
-                || !bucketActive(mc)) {
+                || bucket(mc).isEmpty()) {
             clear(); return;
         }
         if (mc.gui.screen()!=null) { result=WaterSpread.Result.EMPTY; invalidate(); return; }
@@ -85,19 +93,40 @@ public final class FluidPreview implements ClientModInitializer {
         }
         result=WaterSpread.predict(new Terrain(mc.level,mc.player,DAMS),next,CONFIG.radius,CONFIG.depth);
     }
-    private static boolean bucketActive(Minecraft mc) {
-        var main=mc.player.getMainHandItem().getItem();
-        return main==Items.WATER_BUCKET || main!=Items.SPONGE && mc.player.getOffhandItem().getItem()==Items.WATER_BUCKET;
+    private static ItemStack bucket(Minecraft mc) {
+        var main=mc.player.getMainHandItem();
+        var off=mc.player.getOffhandItem();
+        if (main.is(Items.WATER_BUCKET)) return main;
+        if (!off.is(Items.WATER_BUCKET)) return ItemStack.EMPTY;
+        // A standard pickaxe passes right-click through to the other hand. A block,
+        // hoe or pickaxe with a custom use component might consume that click instead.
+        boolean passivePick=main.is(ItemTags.PICKAXES) && main.getItem().getClass()==Item.class
+                && !main.has(DataComponents.BLOCK_TRANSFORMER) && !main.has(DataComponents.CONSUMABLE)
+                && !main.has(DataComponents.EQUIPPABLE) && !main.has(DataComponents.BLOCKS_ATTACKS)
+                && !main.has(DataComponents.KINETIC_WEAPON);
+        return main.isEmpty() || passivePick ? off : ItemStack.EMPTY;
+    }
+    private static boolean handlesClick(Minecraft mc, BlockPos p, BlockState state) {
+        // Never call a block's use handler to find out: it could open a menu or change the world.
+        return state.getMenuProvider(mc.level,p)!=null || state.getBlock() instanceof AbstractCauldronBlock
+                || state.getBlock() instanceof DoorBlock door && door.type().canOpenByHand()
+                || state.is(BlockTags.WOODEN_TRAPDOORS) || state.is(BlockTags.FENCE_GATES)
+                || state.is(BlockTags.BUTTONS) || state.is(BlockTags.BEDS)
+                || state.is(Blocks.LEVER) || state.is(Blocks.NOTE_BLOCK);
     }
     private static WaterSpread.Pos target(Minecraft mc,BlockHitResult hit) {
-        if (hit==null) return null;
+        if (hit==null || mc.hitResult!=null && mc.hitResult.getType()==HitResult.Type.ENTITY) return null;
         var p=hit.getBlockPos();
+        var adjacent=p.relative(hit.getDirection());
+        var stack=bucket(mc);
+        if (stack.isEmpty() || mc.player.getCooldowns().isOnCooldown(stack)
+                || !mc.level.mayInteract(mc.player,p) || !mc.player.mayUseItemAt(adjacent,hit.getDirection(),stack))
+            return null;
         var state=mc.level.getBlockState(p);
-        if (!mc.player.isShiftKeyDown() && state.getBlock() instanceof AbstractCauldronBlock) return null;
+        if (!mc.player.isSecondaryUseActive() && handlesClick(mc,p,state)) return null;
         if (!mc.player.isShiftKeyDown() && state.getBlock() instanceof LiquidBlockContainer c
                 && c.canPlaceLiquid(mc.player,mc.level,p,state,Fluids.WATER.getSource()))
             return state.getFluidState().isEmpty()?Terrain.pos(p):null;
-        var adjacent=p.relative(hit.getDirection());
         if (!mc.level.hasChunkAt(adjacent) || !mc.level.isInsideBuildHeight(adjacent)) return null;
         var next=mc.level.getBlockState(adjacent);
         return next.isAir() || next.canBeReplaced(Fluids.WATER) ||

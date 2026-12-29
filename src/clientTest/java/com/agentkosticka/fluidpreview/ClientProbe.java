@@ -28,7 +28,7 @@ public final class ClientProbe implements ClientModInitializer {
     public static void rendered() { frames++; }
     private final String[] cases={"flat floor","nearest drop","slab over one outlet","two-height spill","redstone washout","drop below the source","waterlogged slab source","two equally close outlets","source over open air"};
     private boolean started;
-    private int index,tick,waited,keyStage;
+    private int index,tick,waited,keyStage,handStage,handTicks;
     private com.mojang.blaze3d.platform.InputConstants.Key pinKey,damKey;
     private BlockPos base;
     private volatile BlockPos origin;
@@ -45,6 +45,13 @@ public final class ClientProbe implements ClientModInitializer {
         }
         if (mc.level==null || mc.player==null || mc.gui.screen()!=null) return;
         var server=mc.getSingleplayerServer(); if (server==null || server.isPublished()) throw new AssertionError("Local integrated world required");
+        if (index==cases.length) {
+            if (testHands(mc)) {
+                System.out.println("FLUID PREVIEW PASS "+passed+" | rendered "+frames+" frames | bucket eligibility passed");
+                mc.stop();
+            }
+            return;
+        }
         tick++;
         if (tick==1) {
             expected=null; checked=null; pour=false; origin=null; waited=0;
@@ -63,7 +70,10 @@ public final class ClientProbe implements ClientModInitializer {
                 var sp=server.getPlayerList().getPlayer(mc.player.getUUID());
                 make(sp.level(),p,index);
                 if (index==8) wPerch(sp.level(),p);
-                sp.teleportTo(p.getX()+.5,p.getY(),p.getZ()-1.6);
+                if (index==1) {
+                    sp.level().setBlockAndUpdate(p.offset(0,1,-2),Blocks.STONE.defaultBlockState());
+                    sp.teleportTo(p.getX()+.5,p.getY()+2,p.getZ()-1.6);
+                } else sp.teleportTo(p.getX()+.5,p.getY(),p.getZ()-1.6);
                 sp.getInventory().setItem(0,new ItemStack(Items.WATER_BUCKET)); sp.inventoryMenu.broadcastChanges();
                 expected=full(p,sp.level()); origin=p;
             });
@@ -100,6 +110,15 @@ public final class ClientProbe implements ClientModInitializer {
                 if(keyStage==6) { require(FluidPreview.pinned==null,"Unpin failed"); keyStage++; return; }
                 mc.gameMode.useItem(mc.player,InteractionHand.MAIN_HAND);
             } else {
+                if (index==1) {
+                    // Looking down into this channel from a perch leaves the nearer outlet visible.
+                    var cells=FluidPreview.result.wet();
+                    if (!Terrain.pos(origin).equals(FluidPreview.source) || !cells.containsKey(Terrain.pos(origin.east(2).below()))) {
+                        if (++waited<90) return;
+                        throw new AssertionError("Aimed channel preview missed visible drop: "+cells);
+                    }
+                    require(!cells.containsKey(Terrain.pos(origin.west(2))),"Aimed preview sent flow to farther outlet");
+                }
                 server.execute(()->{
                     var sp=server.getPlayerList().getPlayer(mc.player.getUUID());
                     var hit=new BlockHitResult(center, Direction.UP,origin.below(),false);
@@ -127,9 +146,82 @@ public final class ClientProbe implements ClientModInitializer {
             String result=checked; checked=null; System.out.println("FLUID FIXTURE "+result);
             require(result.endsWith(", 0 differences") && !result.contains(": 0 wet cells,"),result);
             passed.add(result);
-            if(++index==cases.length){ System.out.println("FLUID PREVIEW PASS "+passed+" | rendered "+frames+" frames"); mc.stop(); return; }
+            index++;
             tick=0;
         } else if(tick>400) throw new AssertionError("Fixture timed out: "+cases[index]);
+    }
+    private boolean testHands(Minecraft mc) {
+        BlockPos table=base.above(cases.length*7).below();
+        var player=mc.player;
+        var server=mc.getSingleplayerServer();
+        if (handStage==0) {
+            server.execute(()->{
+                var sp=server.getPlayerList().getPlayer(player.getUUID());
+                sp.level().setBlockAndUpdate(table,Blocks.CRAFTING_TABLE.defaultBlockState());
+                sp.level().setBlockAndUpdate(table.north(2),Blocks.STONE.defaultBlockState());
+                sp.teleportTo(table.getX()+.5,table.getY()+1,table.getZ()-1.6);
+                sp.setItemInHand(InteractionHand.MAIN_HAND,new ItemStack(Items.WATER_BUCKET));
+                sp.setItemInHand(InteractionHand.OFF_HAND,ItemStack.EMPTY);
+                sp.inventoryMenu.broadcastChanges();
+            });
+            handStage++;
+            return false;
+        }
+        player.lookAt(EntityAnchorArgument.Anchor.EYES,Vec3.atCenterOf(table).add(0,.499,0));
+        boolean tableAimed=player.pick(player.blockInteractionRange(),1,false) instanceof BlockHitResult pick
+                && pick.getBlockPos().equals(table) && pick.getDirection()==Direction.UP;
+        handTicks++;
+        if (handTicks<8) return false;
+        require(handTicks<140,"Hand fixture timed out at stage "+handStage+"; aimed="+tableAimed+" source="+FluidPreview.source);
+        if (!tableAimed) return false;
+        var predicted=Terrain.pos(table.above()).equals(FluidPreview.source);
+        switch (handStage) {
+            case 1 -> {
+                if (!player.getMainHandItem().is(Items.WATER_BUCKET) || player.isShiftKeyDown()) return false;
+                require(!predicted,"A normal table click opens crafting; it does not pour water");
+                mc.options.keyShift.setDown(true);
+            }
+            case 2 -> {
+                if (!player.isShiftKeyDown() || !predicted) return false;
+                var stack=player.getMainHandItem();
+                player.getCooldowns().addCooldown(stack,100);
+            }
+            case 3 -> {
+                require(!predicted,"Bucket on cooldown still has a target");
+                player.getCooldowns().removeCooldown(player.getCooldowns().getCooldownGroup(player.getMainHandItem()));
+                mc.options.keyShift.setDown(false);
+                server.execute(()->{
+                    var sp=server.getPlayerList().getPlayer(player.getUUID());
+                    sp.level().setBlockAndUpdate(table,Blocks.STONE.defaultBlockState());
+                    sp.setItemInHand(InteractionHand.MAIN_HAND,ItemStack.EMPTY);
+                    sp.setItemInHand(InteractionHand.OFF_HAND,new ItemStack(Items.WATER_BUCKET));
+                    sp.inventoryMenu.broadcastChanges();
+                });
+            }
+            case 4 -> {
+                if (!player.getMainHandItem().isEmpty() || !player.getOffhandItem().is(Items.WATER_BUCKET) || !predicted) return false;
+                server.execute(()->{
+                    var sp=server.getPlayerList().getPlayer(player.getUUID());
+                    sp.setItemInHand(InteractionHand.MAIN_HAND,new ItemStack(Items.STONE));
+                    sp.inventoryMenu.broadcastChanges();
+                });
+            }
+            case 5 -> {
+                if (!player.getMainHandItem().is(Items.STONE) || predicted) return false;
+                require(player.getOffhandItem().is(Items.WATER_BUCKET),"Offhand test lost its bucket");
+                server.execute(()->{
+                    var sp=server.getPlayerList().getPlayer(player.getUUID());
+                    sp.setItemInHand(InteractionHand.MAIN_HAND,new ItemStack(Items.DIAMOND_PICKAXE));
+                    sp.inventoryMenu.broadcastChanges();
+                });
+            }
+            case 6 -> {
+                if (!player.getMainHandItem().is(Items.DIAMOND_PICKAXE) || !predicted) return false;
+                return true;
+            }
+        }
+        handStage++; handTicks=0;
+        return false;
     }
     private static WaterSpread.Result full(BlockPos p,ServerLevel world) {
         return WaterSpread.predict(k->{

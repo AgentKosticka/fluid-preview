@@ -13,7 +13,7 @@
   "fluid-preview.config.directions": "Zobrazovat šipky toku",
   "fluid-preview.config.directions.tip": "Šipka ukazuje, odkud voda do bloku přiteče. Nepředpovídá pohyb předmětů.",
   "fluid-preview.config.boundaries": "Označit nejistý průběh toku",
-  "fluid-preview.config.boundaries.tip": "Žlutý obrys označuje vodu, jejíž cestu může změnit jiná kapalina nebo terén mimo náhled.",
+  "fluid-preview.config.boundaries.tip": "Žlutý obrys nebo roh označuje vodu, jejíž cestu může změnit jiná kapalina nebo terén mimo náhled.",
   "fluid-preview.config.radius": "Vodorovný dosah (bloky)",
   "fluid-preview.config.depth": "Hloubka poklesu (bloky)",
   "fluid-preview.config.controls.tip": "Náhled sleduje zaměření kbelíku. Připni zdroj, zamiř na jiné místo a přidej zkušební hráz. Uvolněním zdroje nebo přepnutím na jiný předmět plán smažeš."
