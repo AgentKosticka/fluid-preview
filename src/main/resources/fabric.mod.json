@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "fluid-preview",
+  "version": "${version}",
+  "name": "Fluid Preview",
+  "description": "Aim a water bucket to see its spread before pouring.",
+  "authors": ["Agent Kosticka"],
+  "contact": {"sources":"https://github.com/AgentKosticka/fluid-preview","issues":"https://github.com/AgentKosticka/fluid-preview/issues"},
+  "environment": "client",
+  "entrypoints": {
+    "client":["com.agentkosticka.fluidpreview.FluidPreview"],
+    "modmenu":["com.agentkosticka.fluidpreview.Menu"]
+  },
+  "mixins":["fluid_preview.mixins.json"],
+  "depends":{"fabricloader":">=0.20.1","minecraft":"${minecraft}","java":">=${javaVersion}","fabric-api":"*"},
+  "suggests":{"modmenu":"*","cloth-config":"*"}
+}
