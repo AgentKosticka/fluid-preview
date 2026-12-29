@@ -44,6 +44,8 @@ public final class FluidPreview implements ClientModInitializer {
     private static KeyMapping pin, dam;
     private static ClientLevel lastLevel;
     private static int refresh;
+    private static boolean hadBucket;
+    private static long showKeysUntil;
     private static WaterSpread survey,withoutBarriers;
     private static WaterSpread.Result completedPlan;
     static BarrierComparison comparison=BarrierComparison.NONE;
@@ -51,12 +53,12 @@ public final class FluidPreview implements ClientModInitializer {
 
     public void onInitializeClient() {
         var group=KeyMapping.Category.register(Identifier.fromNamespaceAndPath("fluid-preview","main"));
-        pin=key("pin",group); dam=key("dam",group);
+        pin=key("pin",InputConstants.KEY_K,group); dam=key("dam",InputConstants.UNKNOWN.getValue(),group);
         ForecastHud.register();
         ClientTickEvents.END_CLIENT_TICK.register(FluidPreview::tick);
     }
-    private static KeyMapping key(String id, KeyMapping.Category group) {
-        return KeyMappingHelper.registerKeyMapping(new KeyMapping("key.fluid-preview."+id,InputConstants.UNKNOWN.getValue(),group));
+    private static KeyMapping key(String id,int defaultKey,KeyMapping.Category group) {
+        return KeyMappingHelper.registerKeyMapping(new KeyMapping("key.fluid-preview."+id,defaultKey,group));
     }
     static List<KeyMapping> keys() { return List.of(pin,dam); }
     static void invalidate() { refresh=0; survey=null; withoutBarriers=null; completedPlan=null; comparison=BarrierComparison.NONE; guide=null; inspectedResult=null; inspectedCell=null; }
@@ -68,15 +70,20 @@ public final class FluidPreview implements ClientModInitializer {
     }
     private static void tick(Minecraft mc) {
         boolean pinClick=pressed(pin), damClick=pressed(dam);
-        if (lastLevel!=mc.level) { clear(); lastLevel=mc.level; }
+        if (lastLevel!=mc.level) { clear(); hadBucket=false; lastLevel=mc.level; }
         if (mc.level==null || mc.player==null || mc.player.isSpectator() || !CONFIG.enabled
                 || bucket(mc).isEmpty()) {
-            clear(); return;
+            clear(); hadBucket=false; return;
         }
-        if (mc.gui.screen()!=null || CONFIG.opacity==0) { result=WaterSpread.Result.EMPTY; invalidate(); return; }
+        if(!hadBucket) {showKeysUntil=mc.level.getGameTime()+120;hadBucket=true;}
+        if (mc.gui.screen()!=null || mc.gui.hud.isHidden() || CONFIG.opacity==0) { result=WaterSpread.Result.EMPTY; invalidate(); return; }
         var pick=mc.player.pick(mc.player.blockInteractionRange(),1,false);
         var hit=pick instanceof BlockHitResult b && b.getType()==HitResult.Type.BLOCK && !b.isWorldBorderHit()?b:null;
         var target=target(mc,hit);
+        if(pinClick && conflicts(mc,pin)){say(mc,"key_conflict");pinClick=false;}
+        if(damClick && conflicts(mc,dam)){say(mc,"key_conflict");damClick=false;}
+        if(pinClick && pinned!=null && mc.player.isShiftKeyDown()) {pinClick=false;damClick=true;}
+        if(pinClick || damClick)showKeysUntil=mc.level.getGameTime()+100;
         if (pinClick) {
             if (pinned!=null) { clear(); say(mc,"unpin"); }
             else if (target!=null) { pinned=target; invalidate(); say(mc,"pin"); }
@@ -154,7 +161,10 @@ public final class FluidPreview implements ClientModInitializer {
                 || state.getBlock() instanceof DoorBlock door && door.type().canOpenByHand()
                 || (state.is(BlockTags.TRAPDOORS) && !state.is(Blocks.IRON_TRAPDOOR)) || state.is(BlockTags.FENCE_GATES)
                 || state.is(BlockTags.BUTTONS) || state.is(BlockTags.BEDS)
-                || state.is(Blocks.LEVER) || state.is(Blocks.NOTE_BLOCK);
+                || state.is(Blocks.LEVER) || state.is(Blocks.NOTE_BLOCK)
+                || mc.player.mayBuild() && (state.is(Blocks.REPEATER)||state.is(Blocks.COMPARATOR)||state.is(Blocks.DAYLIGHT_DETECTOR))
+                || state.is(Blocks.DECORATED_POT) || state.getBlock() instanceof net.minecraft.world.level.block.FlowerPotBlock pot && pot.getPotted()!=Blocks.AIR
+                || state.is(Blocks.RESPAWN_ANCHOR) && state.getValue(net.minecraft.world.level.block.RespawnAnchorBlock.CHARGE)>0;
     }
     private static WaterSpread.Pos target(Minecraft mc,BlockHitResult hit) {
         if (hit==null || mc.hitResult!=null && mc.hitResult.getType()==HitResult.Type.ENTITY) return null;
@@ -174,6 +184,17 @@ public final class FluidPreview implements ClientModInitializer {
         return next.isAir() || next.canBeReplaced(Fluids.WATER) ||
                 next.getBlock() instanceof LiquidBlockContainer c && c.canPlaceLiquid(mc.player,mc.level,adjacent,next,Fluids.WATER.getSource())
                 ? Terrain.pos(adjacent):null;
+    }
+    private static boolean conflicts(Minecraft mc,KeyMapping binding) {
+        for(var other:mc.options.keyMappings)if(other!=binding && binding.same(other))return true;
+        return false;
+    }
+    static Component keyHint(Minecraft mc) {
+        if(!CONFIG.hints || mc.level==null || mc.level.getGameTime()>showKeysUntil)return null;
+        if(pin.isUnbound() || conflicts(mc,pin))return Component.translatable("fluid-preview.hud.bind_pin");
+        if(pinned==null)return Component.translatable("fluid-preview.hud.pin_key",pin.getTranslatedKeyMessage());
+        if(!dam.isUnbound() && !conflicts(mc,dam))return Component.translatable("fluid-preview.hud.dam_key",dam.getTranslatedKeyMessage());
+        return Component.translatable("fluid-preview.hud.shift_dam",mc.options.keyShift.getTranslatedKeyMessage(),pin.getTranslatedKeyMessage());
     }
     private static void say(Minecraft mc,String key) {
         if(CONFIG.summary && (key.equals("pin")||key.equals("unpin")))return;

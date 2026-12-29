@@ -38,8 +38,9 @@ public final class ClientProbe implements ClientModInitializer {
     private boolean started;
     private final MergeProbe merges=new MergeProbe();
     private final VisualProbe visual=new VisualProbe();
+    private final RedstoneClickProbe redstone=new RedstoneClickProbe();
     private final BarrierProbe barriers=new BarrierProbe();
-    private boolean handsDone,mergesDone,visualDone;
+    private boolean handsDone,mergesDone,visualDone,barriersDone;
     private int index,tick,waited,keyStage,handStage,handTicks;
     private com.mojang.blaze3d.platform.InputConstants.Key pinKey,damKey;
     private BlockPos base;
@@ -57,6 +58,9 @@ public final class ClientProbe implements ClientModInitializer {
         }
         if (mc.level==null || mc.player==null || mc.gui.screen()!=null) return;
         var server=mc.getSingleplayerServer(); if (server==null || server.isPublished()) throw new AssertionError("Local integrated world required");
+        if ("clicks".equals(System.getProperty("fluid.preview.probe"))) {
+            if(redstone.tick(mc)){System.out.println("FLUID PREVIEW PASS native redstone clicks");mc.stop();}return;
+        }
         if ("visual".equals(System.getProperty("fluid.preview.probe"))) {
             if(!visualDone)visualDone=visual.tick(mc);
             else if(barriers.tick(mc)){System.out.println("FLUID PREVIEW PASS visual workflow | "+timing());mc.stop();}return;
@@ -68,7 +72,8 @@ public final class ClientProbe implements ClientModInitializer {
             if(!handsDone) handsDone=testHands(mc);
             else if(!mergesDone) mergesDone=merges.tick(mc);
             else if(!visualDone)visualDone=visual.tick(mc);
-            else if(barriers.tick(mc)) {
+            else if(!barriersDone)barriersDone=barriers.tick(mc);
+            else if(redstone.tick(mc)) {
                 System.out.println("FLUID PREVIEW PASS "+passed+" | rendered "+frames+" frames | bucket eligibility passed | "+timing());
                 mc.stop();
             }

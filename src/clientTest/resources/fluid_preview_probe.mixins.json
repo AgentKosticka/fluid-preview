@@ -1,1 +1,1 @@
-{"required":true,"package":"com.agentkosticka.fluidpreview.mixin","compatibilityLevel":"JAVA_25","client":["DrawProbe","TimingProbe"],"injectors":{"defaultRequire":1}}
+{"required":true,"package":"com.agentkosticka.fluidpreview.mixin","compatibilityLevel":"JAVA_25","client":["DrawProbe","TimingProbe","UseInvoker"],"injectors":{"defaultRequire":1}}

@@ -43,7 +43,7 @@ final class ForecastSurface {
         }
         return null;
     }
-    enum End { STILL, DROP, EDGE, TURN, RANGE }
+    enum End { STILL, DROP, BANK, DRY, EDGE, TURN, RANGE }
     record Guide(List<Pos> points,End end) {}
     static Guide trace(Result r,Pos start) {
         var path=new ArrayList<Pos>();Set<Pos> seen=new HashSet<>();
@@ -64,8 +64,10 @@ final class ForecastSurface {
             if(p.x()!=next.x() && p.z()!=next.z() && !r.surface().containsKey(new Pos(p.x(),p.y(),next.z()))
                     && !r.surface().containsKey(new Pos(next.x(),p.y(),p.z()))) return new Guide(List.copyOf(path),End.EDGE);
             if(!r.surface().containsKey(next)) {
-                if(r.surface().containsKey(next.step(Step.DOWN))) return new Guide(List.copyOf(path),End.DROP);
-                return new Guide(List.copyOf(path),End.EDGE);
+                var dry=r.dry().get(next);
+                if(dry==Dry.BANK)return new Guide(List.copyOf(path),End.BANK);
+                if(dry==Dry.GROUND && r.surface().containsKey(next.step(Step.DOWN)))return new Guide(List.copyOf(path),End.DROP);
+                return new Guide(List.copyOf(path),dry==Dry.GROUND?End.DRY:End.EDGE);
             }
             if(seen.contains(next)) return new Guide(List.copyOf(path),End.TURN);
             p=next;

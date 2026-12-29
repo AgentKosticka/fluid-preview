@@ -16,8 +16,9 @@ final class BarrierProbe {
     boolean tick(Minecraft mc) {
         var s=mc.getSingleplayerServer();var id=mc.player.getUUID();
         if(stage==0) {
-            pin=com.mojang.blaze3d.platform.InputConstants.getKey("key.keyboard.f6");
-            dam=com.mojang.blaze3d.platform.InputConstants.getKey("key.keyboard.f7");
+            pin=FluidPreview.keys().get(0).getDefaultKey();
+            dam=com.mojang.blaze3d.platform.InputConstants.UNKNOWN;
+            if(pin.getValue()!=com.mojang.blaze3d.platform.InputConstants.KEY_K)throw new AssertionError("Fresh setup must have one usable planning key");
             FluidPreview.keys().get(0).setKey(pin);FluidPreview.keys().get(1).setKey(dam);net.minecraft.client.KeyMapping.resetMapping();
             s.execute(()->{
                 var sp=s.getPlayerList().getPlayer(id);var w=sp.level();var o=sp.blockPosition().above(6);
@@ -46,20 +47,30 @@ final class BarrierProbe {
             }
             case 2->{
                 if(wait<6 || !Terrain.pos(base).equals(FluidPreview.pinned))return false;
-                net.minecraft.client.KeyMapping.click(dam);advance();
+                mc.options.keyShift.setDown(true);advance();
             }
             case 3->{
+                if(wait<4 || !mc.player.isShiftKeyDown())return false;
+                net.minecraft.client.KeyMapping.click(pin);advance();
+            }
+            case 4->{
                 var delta=FluidPreview.comparison;if(wait<25 || !delta.saved().contains(Terrain.pos(base.east(2))))return false;
                 if(delta.diverted()<1 || delta.keptDry()<1 || !mc.level.getBlockState(base.east()).isAir()
                     || !mc.level.getBlockState(base.east(2)).is(Blocks.REDSTONE_WIRE))throw new AssertionError("Barrier didn't protect the wire in preview only");
                 net.minecraft.client.Screenshot.grab(mc.gameDirectory,"03-virtual-dam.png",mc.gameRenderer.mainRenderTarget(),1,c->{});
-                net.minecraft.client.KeyMapping.click(dam);advance();
+                net.minecraft.client.KeyMapping.click(pin);advance();
             }
-            case 4->{
+            case 5->{
                 if(wait<10 || !FluidPreview.DAMS.isEmpty() || !FluidPreview.result.wet().containsKey(Terrain.pos(base.east(2))))return false;
                 if(!FluidPreview.comparison.equals(BarrierComparison.NONE))throw new AssertionError("Stale dam comparison");
+                mc.options.keyShift.setDown(false);
                 mc.gui.hud.toggle();
                 if(PreviewRenderer.active())throw new AssertionError("F1 left the water overlay visible");
+                advance();
+            }
+            case 6->{
+                if(wait<4)return false;
+                if(!FluidPreview.result.wet().isEmpty())throw new AssertionError("Hidden HUD continued to run the forecast");
                 mc.gui.hud.toggle();
                 System.out.println("FLUID VISUAL a hypothetical dam spared the wire, diverted water, and left both actual blocks alone");
                 return true;

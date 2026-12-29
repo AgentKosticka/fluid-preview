@@ -38,6 +38,10 @@ class PlannerTest {
         var floor=predict(p->p.equals(O.step(Step.DOWN))?Cell.of(Type.BLUE_ICE):FORK.read(p),O,12,4);
         assertTrue(floor.frozen().isEmpty());assertNotNull(floor.wet().get(O));
     }
+    @Test void aFrozenCellCanStillWashAwayTheWireUnderIt() {
+        var r=predict(p->p.equals(O)?Cell.of(Type.WASHABLE):p.equals(O.step(Step.EAST))?Cell.of(Type.BLUE_ICE):FORK.read(p),O,12,4);
+        assertEquals(Set.of(O),r.frozen());assertTrue(r.wet().isEmpty());assertEquals(Set.of(O),r.washouts());
+    }
     @Test void closedHalfFacesDoNotConnectTwoWaterloggedBlocks() {
         PartialShape half=(side,other)->side==Step.WEST || side==Step.EAST;
         var r=predict(p->{
@@ -48,6 +52,17 @@ class PlannerTest {
         },O,10,3);
         assertEquals(SOURCE,r.wet().get(O).code());
         assertFalse(r.renewalMatters());
+    }
+    @Test void aGutterEndingAtABankIsNotAnUnsurveyedRoute() {
+        for(var end:java.util.List.of(Type.WALL,Type.AIR,Type.UNKNOWN)) {
+            var r=predict(p->{
+                if(p.y()>0)return Cell.of(Type.AIR);
+                if(p.y()<0 || p.z()!=0 || p.x()<0)return Cell.of(Type.WALL);
+                return Cell.of(p.x()==8?end:Type.AIR);
+            },O,16,3);
+            var expected=end==Type.WALL?ForecastSurface.End.BANK:end==Type.AIR?ForecastSurface.End.DRY:ForecastSurface.End.EDGE;
+            assertEquals(expected,ForecastSurface.trace(r,new Pos(1,0,0)).end(),end.name());
+        }
     }
     @Test void inspectingAnUndisturbedLakeDoesNotClaimAFallOrSurveyTheLake() {
         int[] reads={0};

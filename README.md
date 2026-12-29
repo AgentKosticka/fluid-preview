@@ -6,20 +6,20 @@ Hold a water bucket and aim at a block. See where the water would go, which way 
 
 Install the Fabric build for Minecraft Java 26.4.1 alongside Fabric API. No server mod is needed. Mod Menu and Cloth Config are optional.
 
-1. Hold a water bucket and look at the block face where you'd pour. An offhand bucket also works with an empty main hand or an ordinary pickaxe. Sneak to aim against a chest without opening it.
+1. Hold a water bucket and look at the block face where you'd pour. An offhand bucket also works with an empty main hand or an ordinary pickaxe. Sneak to pour against a chest or repeater instead of opening the chest or changing its delay.
 2. Blue is newly wet ground. Mint marks changes to water that's already there. An unchanged river stays unpainted. The white diamond is your proposed source; a red cross marks wire, torches or other blocks directly in the water's path.
-3. To follow the current, bind **Pin or clear water source** in Controls (or Mod Menu). Pin the pour, then point at the water. A bright line follows the predicted surface current until it stops, drops or leaves the surveyed area. It isn't an item-trajectory simulator.
+3. Press **K** to pin the pour, then point at the water. You can rebind the pin key in Controls or Mod Menu. A bright line follows the predicted surface current until it meets a bank, reaches dry ground, stops, drops or leaves the surveyed area. It isn't an item-trajectory simulator.
 
 ## Would a dam help?
 
-With the pour pinned, bind **Add or remove test barrier**. Aim as if you were placing a block, then press the key. Compare the summary with the unobstructed pour: **Kept dry** counts blocks the water no longer reaches; **New spill** counts blocks it reaches instead. A check marks a fragile block the barrier would save.
+With the pour pinned, aim as if you were placing a block and press **Shift + K**. If you rebind either key, use your own sneak and pin keys. You can also bind a separate barrier key. Compare the summary with the unobstructed pour: **Kept dry** counts blocks the water no longer reaches; **New spill** counts blocks it reaches instead. A check marks a fragile block the barrier would save. A block covered by the barrier itself does not count as saved.
 
-Press the key again at the same spot to remove the barrier. You can try up to 16. Unpin the source or put the bucket away to clear the whole plan. The preview never places the barriers or changes the real water.
+Use the same shortcut at the same spot to remove the barrier. If the pin key conflicts with another mod, the preview asks you to rebind it rather than running both actions. You can try up to 16. Unpin the source or put the bucket away to clear the whole plan. The preview never places the barriers or changes the real water.
 
 ## Reading the water
 
 - Chevrons show the **current**, not the order in which water arrives. Streams can reinforce each other, turn or meet at a standstill. A small diamond marks a newly formed source.
-- On lowered water, a short stroke marks the old waterline; two slashes mark a cell that dries out. A crossed square marks a pour that would turn to brittle ice beside blue ice.
+- On lowered water, a short stroke marks the old waterline; two slashes mark a cell that dries out. A crossed square marks a pour that would turn to brittle ice beside blue ice. A washout stays marked even if the water freezes or later recedes.
 - An amber corner marks the edge of a known route. **Partial view** means unseen terrain, another fluid or the survey bounds might change the result. Move for a better view. Unknown space is never treated as empty.
 - Two nearby sources can form another one under vanilla's water-source-conversion rule. The preview assumes the normal setting and tells you when it matters. Turn off **Allow renewable sources** in Mod Menu if your server disables it.
 

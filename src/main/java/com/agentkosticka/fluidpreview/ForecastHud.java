@@ -27,11 +27,10 @@ final class ForecastHud {
         if(!FluidPreview.CONFIG.summary || !PreviewRenderer.active()) return;
         var mc=Minecraft.getInstance();var r=FluidPreview.result;
         if(last!=r) {
-            last=r;dry=changed=risk=0;
+            last=r;dry=changed=0;risk=r.washouts().size();
             for(var e:r.wet().entrySet()) {
                 var cell=e.getValue();
                 if(!cell.wasWet()) dry++; else if(cell.changed()) changed++;
-                if(cell.atRisk()) risk++;
             }
         }
         var main=new ArrayList<Component>();
@@ -41,6 +40,8 @@ final class ForecastHud {
         if(!r.drained().isEmpty()) main.add(t("dries",r.drained().size()));
         if(!r.frozen().isEmpty())main.add(t("freezes",r.frozen().size()));
         if(dry==0 && changed==0 && r.drained().isEmpty() && r.frozen().isEmpty()) main.add(t("no_change"));
+        var hint=FluidPreview.keyHint(mc);
+        if(hint!=null)main.add(hint);
         var detail=new ArrayList<Component>();
         if(FluidPreview.guide!=null) detail.add(t("trace."+FluidPreview.guide.end().name().toLowerCase(Locale.ROOT)));
         if(risk>0 && FluidPreview.CONFIG.washout) detail.add(t("risk",risk));

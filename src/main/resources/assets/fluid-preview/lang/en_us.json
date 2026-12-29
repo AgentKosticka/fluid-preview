@@ -1,7 +1,7 @@
 {
   "key.category.fluid-preview.main": "Fluid Preview",
   "key.fluid-preview.pin": "Pin or clear water source",
-  "key.fluid-preview.dam": "Add or remove test barrier",
+  "key.fluid-preview.dam": "Test barrier (optional separate key)",
   "fluid-preview.notice.pin": "Source pinned. Aim at the water to trace its current.",
   "fluid-preview.notice.unpin": "Source and test barriers cleared.",
   "fluid-preview.notice.dam_limit": "Remove a test barrier first (16 maximum).",
@@ -16,7 +16,7 @@
   "fluid-preview.config.boundaries.tip": "An amber corner marks a route cut short by an obstruction, another fluid or the survey range.",
   "fluid-preview.config.radius": "Horizontal range (blocks)",
   "fluid-preview.config.depth": "Drop depth (blocks)",
-  "fluid-preview.config.controls.tip": "The preview follows your water bucket. Pin the source to aim elsewhere, then toggle a temporary barrier where a block would go. Unpin or put the bucket away to clear it.",
+  "fluid-preview.config.controls.tip": "Pin the pour, then hold Shift and press the pin key to test a barrier. Press the pin key alone to clear the plan. A separate barrier key is optional.",
   "fluid-preview.config.summary": "Show forecast summary",
   "fluid-preview.config.renewable": "Allow renewable sources",
   "fluid-preview.config.renewable.tip": "Vanilla normally makes a source between two others. Turn this off if your server disables water source conversion.",
@@ -37,5 +37,13 @@
   "fluid-preview.hud.freezes": "Brittle ice: %s",
   "fluid-preview.hud.kept": "Kept dry: %s",
   "fluid-preview.hud.diverted": "New spill: %s",
-  "fluid-preview.hud.saved": "Washouts avoided: %s"
+  "fluid-preview.hud.saved": "Washouts avoided: %s",
+  "fluid-preview.hud.pin_key": "%s: pin",
+  "fluid-preview.hud.dam_key": "%s: barrier",
+  "fluid-preview.hud.shift_dam": "%s + %s: barrier",
+  "fluid-preview.hud.bind_pin": "Set pin key in Controls",
+  "fluid-preview.config.hints": "Brief control hints",
+  "fluid-preview.notice.key_conflict": "That key is also bound to another action. Change it in Controls.",
+  "fluid-preview.hud.trace.bank": "Current meets a bank",
+  "fluid-preview.hud.trace.dry": "Water ends here"
 }

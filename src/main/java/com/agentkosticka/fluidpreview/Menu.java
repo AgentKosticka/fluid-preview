@@ -34,6 +34,7 @@ public final class Menu implements ModMenuApi {
             display.addEntry(e.startIntSlider(t("radius"),s.radius,4,16).setDefaultValue(12).setSaveConsumer(v->s.radius=v).build());
             display.addEntry(e.startIntSlider(t("depth"),s.depth,1,12).setDefaultValue(6).setSaveConsumer(v->s.depth=v).build());
             controls.addEntry(e.startTextDescription(t("controls.tip")).build());
+            controls.addEntry(e.startBooleanToggle(t("hints"),s.hints).setDefaultValue(true).setSaveConsumer(v->s.hints=v).build());
             for (var key:FluidPreview.keys()) {
                 controls.addEntry(e.startKeyCodeField(Component.translatable(key.getName()),InputConstants.getKey(key.saveString()))
                     .setDefaultValue(key.getDefaultKey()).setAllowModifiers(false).setKeySaveConsumer(key::setKey).build());

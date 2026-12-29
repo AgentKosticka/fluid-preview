@@ -14,9 +14,10 @@ record BarrierComparison(int keptDry,int diverted,Set<Pos> saved,boolean partial
             for(var e:open.wet().entrySet()) {
                 var p=e.getKey();var w=e.getValue();
                 if(!w.wasWet() && !dams.contains(p) && !blocked.surface().containsKey(p) && !blocked.frozen().contains(p)) {
-                    kept++;if(w.atRisk())saved.add(p);
+                    kept++;
                 }
             }
+            saved.addAll(open.washouts());saved.removeAll(blocked.washouts());saved.removeAll(dams);
             for(var e:blocked.wet().entrySet()) {
                 var p=e.getKey();
                 if(!e.getValue().wasWet() && !open.surface().containsKey(p) && !open.frozen().contains(p))diverted++;

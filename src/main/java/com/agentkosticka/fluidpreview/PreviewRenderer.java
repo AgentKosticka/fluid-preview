@@ -124,6 +124,13 @@ public final class PreviewRenderer {
                 g.addLine(nw,se,outline,1.6f); g.addLine(ne,sw,outline,1.6f);
             }));
         }
+        if(settings.washout)for(Pos p:r.washouts()) {
+            if(r.wet().containsKey(p))continue; // Already marked on the water surface.
+            double y=p.y()+(r.frozen().contains(p)?1.005:.63);
+            Vec3 a1=new Vec3(p.x()+.25,y,p.z()+.25),a2=a1.add(.50,0,.50),b1=a1.add(.50,0,0),b2=a1.add(0,0,.50);
+            int c=color(RED,Math.min(255,3*a));
+            tiles.add(new Tile(new AABB(Terrain.block(p)).inflate(.02),(g,f)->{g.addLine(a1,a2,c,2.4f);g.addLine(b1,b2,c,2.4f);}));
+        }
         if(settings.washout)for(Pos p:FluidPreview.comparison.saved()) {
             var b=new AABB(Terrain.block(p));
             // The component itself is kept, so put the check just above its block, not down inside it.

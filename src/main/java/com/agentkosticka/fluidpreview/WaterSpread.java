@@ -50,9 +50,10 @@ public final class WaterSpread {
         boolean wasWet() {return before!=0;}
         boolean changed() {return code!=before || turned;}
     }
-    public record Result(Map<Pos,Wet> wet,Map<Pos,Integer> drained,Set<Pos> frozen,Set<Pos> uncertainEdges,boolean partial,boolean limited,
-            Map<Pos,Integer> surface, Map<Pos,Integer> oldSurface,Map<Pos,Current> currents,boolean renewalMatters,boolean existingSource) {
-        public static final Result EMPTY=new Result(Map.of(),Map.of(),Set.of(),Set.of(),false,false,Map.of(),Map.of(),Map.of(),false,false);
+    public enum Dry {GROUND, BANK}
+    public record Result(Map<Pos,Wet> wet,Map<Pos,Integer> drained,Set<Pos> frozen,Set<Pos> washouts,Set<Pos> uncertainEdges,boolean partial,boolean limited,
+            Map<Pos,Integer> surface, Map<Pos,Integer> oldSurface,Map<Pos,Dry> dry,Map<Pos,Current> currents,boolean renewalMatters,boolean existingSource) {
+        public static final Result EMPTY=new Result(Map.of(),Map.of(),Set.of(),Set.of(),Set.of(),false,false,Map.of(),Map.of(),Map.of(),Map.of(),false,false);
     }
 
     private static final int MAX_LOOKUPS=1600,MAX_CHANGES=512,MAX_TICKS=8192,NO_DROP=100,SLOPE=4;
@@ -312,7 +313,7 @@ public final class WaterSpread {
     private Result finish() {
         // Only the delta is painted. Keep surveyed neighbouring water for surface
         // heights and current traces without flooding an unchanged river with ink.
-        Map<Pos,Integer> surface=new HashMap<>(),oldSurface=new HashMap<>(); Map<Pos,Current> currents=new HashMap<>();
+        Map<Pos,Integer> surface=new HashMap<>(),oldSurface=new HashMap<>(); Map<Pos,Current> currents=new HashMap<>(); Map<Pos,Dry> dry=new HashMap<>();
         Set<Pos> candidates=new LinkedHashSet<>(changes.keySet());candidates.add(source);
         for(var p:changes.keySet()) for(var d:NEIGHBOURS) candidates.add(p.step(d));
         for(var p:dams) for(var d:NEIGHBOURS) candidates.add(p.step(d));
@@ -320,6 +321,7 @@ public final class WaterSpread {
         for(var p:cache.keySet()) {
             int old=knownWater(p,true);if(old>0)oldSurface.put(p,old);
             int code=knownWater(p,false);
+            if(code==0 && inside(p))dry.put(p,land(p).admitsFlow()?Dry.GROUND:Dry.BANK);
             if(code<=0) continue;
             surface.put(p,code);if(inside(p))currents.put(p,current(p,false));
         }
@@ -336,7 +338,7 @@ public final class WaterSpread {
         }
         Set<Pos> caution=new HashSet<>(bounds);caution.retainAll(visible.keySet());
         for(var p:visible.keySet())for(Step side:NEIGHBOURS) if(unresolved.contains(p.step(side)) && open(p,side)){caution.add(p);break;}
-        return new Result(Map.copyOf(visible),Map.copyOf(drained),Set.copyOf(frozen),Set.copyOf(caution),!edges.isEmpty()||limited,limited,
-                Map.copyOf(surface),Map.copyOf(oldSurface),Map.copyOf(currents),renewalMatters,read(source).water==SOURCE);
+        return new Result(Map.copyOf(visible),Map.copyOf(drained),Set.copyOf(frozen),Set.copyOf(washed),Set.copyOf(caution),!edges.isEmpty()||limited,limited,
+                Map.copyOf(surface),Map.copyOf(oldSurface),Map.copyOf(dry),Map.copyOf(currents),renewalMatters,read(source).water==SOURCE);
     }
 }

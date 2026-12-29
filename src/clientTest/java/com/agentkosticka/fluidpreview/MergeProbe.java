@@ -92,7 +92,9 @@ final class MergeProbe {
                         }
                         for(Pos ice:forecast.frozen())
                             if(!w.getBlockState(Terrain.block(ice)).is(Blocks.BRITTLE_ICE))errors.add("Predicted brittle ice missing: "+name(scene.id));
-                        if(scene.id==12 && !forecast.frozen().contains(Terrain.pos(scene.pour)))errors.add("Blue ice did not freeze the proposed source");
+                        if(scene.id==12 && (!forecast.frozen().contains(Terrain.pos(scene.pour))
+                             || !forecast.washouts().contains(Terrain.pos(scene.pour)) || !w.getBlockState(scene.pour).is(Blocks.BRITTLE_ICE)))
+                           errors.add("The directly washed-out wire was missed under the new brittle ice");
                         if(scene.id==13 && !forecast.frozen().isEmpty())errors.add("Blue ice below the gutter should not freeze it");
                         if(scene.id==15 || scene.id==16) {
                             boolean actualWire=w.getBlockState(scene.base.east(2)).is(Blocks.REDSTONE_WIRE);
@@ -159,7 +161,10 @@ final class MergeProbe {
             }
             if(id%3==0)w.setBlockAndUpdate(o.offset(-2,0,3),Blocks.WATER.defaultBlockState());
         }
-        if(id==12)w.setBlockAndUpdate(target.south(),Blocks.BLUE_ICE.defaultBlockState());
+        if(id==12){
+            w.setBlockAndUpdate(target,Blocks.REDSTONE_WIRE.defaultBlockState());
+            w.setBlockAndUpdate(target.south(),Blocks.BLUE_ICE.defaultBlockState());
+        }
         if(id==13)for(int x=0;x<=5;x++)w.setBlockAndUpdate(o.offset(x,-1,0),Blocks.BLUE_ICE.defaultBlockState());
         if(id==14) {
             first=o.west();target=o.east();
