@@ -65,7 +65,7 @@ public final class FluidPreview implements ClientModInitializer {
                 || bucket(mc).isEmpty()) {
             clear(); return;
         }
-        if (mc.gui.screen()!=null) { result=WaterSpread.Result.EMPTY; invalidate(); return; }
+        if (mc.gui.screen()!=null || CONFIG.opacity==0) { result=WaterSpread.Result.EMPTY; invalidate(); return; }
         var pick=mc.player.pick(mc.player.blockInteractionRange(),1,false);
         var hit=pick instanceof BlockHitResult b && b.getType()==HitResult.Type.BLOCK && !b.isWorldBorderHit()?b:null;
         var target=target(mc,hit);

@@ -217,6 +217,14 @@ public final class ClientProbe implements ClientModInitializer {
             }
             case 6 -> {
                 if (!player.getMainHandItem().is(Items.DIAMOND_PICKAXE) || !predicted) return false;
+                FluidPreview.CONFIG.opacity=0;
+            }
+            case 7 -> {
+                require(FluidPreview.result.wet().isEmpty(),"Hidden preview still ran a terrain survey");
+                FluidPreview.CONFIG.opacity=40;
+            }
+            case 8 -> {
+                if (FluidPreview.result.wet().isEmpty()) return false;
                 return true;
             }
         }
