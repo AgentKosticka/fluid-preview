@@ -110,7 +110,7 @@ public final class FluidPreview implements ClientModInitializer {
         // Never call a block's use handler to find out: it could open a menu or change the world.
         return state.getMenuProvider(mc.level,p)!=null || state.getBlock() instanceof AbstractCauldronBlock
                 || state.getBlock() instanceof DoorBlock door && door.type().canOpenByHand()
-                || state.is(BlockTags.WOODEN_TRAPDOORS) || state.is(BlockTags.FENCE_GATES)
+                || (state.is(BlockTags.TRAPDOORS) && !state.is(Blocks.IRON_TRAPDOOR)) || state.is(BlockTags.FENCE_GATES)
                 || state.is(BlockTags.BUTTONS) || state.is(BlockTags.BEDS)
                 || state.is(Blocks.LEVER) || state.is(Blocks.NOTE_BLOCK);
     }
