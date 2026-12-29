@@ -1,0 +1,20 @@
+{
+  "key.category.fluid-preview.main": "Fluid Preview",
+  "key.fluid-preview.pin": "Připnout nebo uvolnit zdroj vody",
+  "key.fluid-preview.dam": "Přidat nebo odstranit zkušební hráz",
+  "fluid-preview.notice.pin": "Zdroj připnut. Zaměř stěnu bloku, ke které chceš přidat zkušební hráz.",
+  "fluid-preview.notice.unpin": "Zdroj uvolněn a zkušební hráze odstraněny.",
+  "fluid-preview.notice.dam_limit": "Nejdřív odstraň některou z hrází. Limit je 16.",
+  "fluid-preview.config.display": "Náhled",
+  "fluid-preview.config.controls": "Ovládání",
+  "fluid-preview.config.enabled": "Zobrazovat náhled s kbelíkem",
+  "fluid-preview.config.opacity": "Krytí vody",
+  "fluid-preview.config.washout": "Označit bloky, které voda odplaví",
+  "fluid-preview.config.directions": "Zobrazovat šipky toku",
+  "fluid-preview.config.directions.tip": "Šipka ukazuje, odkud voda do bloku přiteče. Nepředpovídá pohyb předmětů.",
+  "fluid-preview.config.boundaries": "Označit nejistý průběh toku",
+  "fluid-preview.config.boundaries.tip": "Žlutý obrys označuje vodu, jejíž cestu může změnit jiná kapalina nebo terén mimo náhled.",
+  "fluid-preview.config.radius": "Vodorovný dosah (bloky)",
+  "fluid-preview.config.depth": "Hloubka poklesu (bloky)",
+  "fluid-preview.config.controls.tip": "Náhled sleduje zaměření kbelíku. Připni zdroj, zamiř na jiné místo a přidej zkušební hráz. Uvolněním zdroje nebo přepnutím na jiný předmět plán smažeš."
+}

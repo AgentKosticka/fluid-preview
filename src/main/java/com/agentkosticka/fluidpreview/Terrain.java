@@ -29,12 +29,26 @@ final class Terrain implements WaterSpread.View {
         BlockPos p=block(k);
         if (!world.isInsideBuildHeight(p) || !world.hasChunkAt(p) || !world.getWorldBorder().isWithinBounds(p))
             return WaterSpread.Cell.of(WaterSpread.Type.UNKNOWN);
-        Vec3 center=Vec3.atCenterOf(p);
-        var hit=world.clip(new ClipContext(eye,center,ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,player));
-        if (hit.getType()!=HitResult.Type.MISS && !hit.getBlockPos().equals(p))
-            return WaterSpread.Cell.of(WaterSpread.Type.UNKNOWN);
+        if (!surveyed(p)) return WaterSpread.Cell.of(WaterSpread.Type.UNKNOWN);
         if (barriers.contains(k)) return WaterSpread.Cell.of(WaterSpread.Type.WALL);
         return classify(world,p,world.getBlockState(p));
+    }
+
+    private boolean surveyed(BlockPos p) {
+        // At grazing angles a ray to the middle of a solid floor block enters a
+        // neighbour first, even though its whole top face is in plain view.
+        Vec3 c=Vec3.atCenterOf(p);
+        if (eye.y>p.getY()+1 && clear(p,c.add(0,.499,0))) return true;
+        if (eye.y<p.getY() && clear(p,c.add(0,-.499,0))) return true;
+        if (clear(p,c)) return true;
+        boolean x=Math.abs(eye.x-c.x)>=Math.abs(eye.z-c.z);
+        return (x ? Math.abs(eye.x-c.x) : Math.abs(eye.z-c.z))>.5
+                && clear(p,c.add(x?Math.copySign(.499,eye.x-c.x):0,0,x?0:Math.copySign(.499,eye.z-c.z)));
+    }
+
+    private boolean clear(BlockPos p,Vec3 target) {
+        var hit=world.clip(new ClipContext(eye,target,ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,player));
+        return hit.getType()==HitResult.Type.MISS || hit.getBlockPos().equals(p);
     }
 
     static WaterSpread.Cell classify(net.minecraft.world.level.BlockGetter level, BlockPos p, BlockState state) {
@@ -47,15 +61,18 @@ final class Terrain implements WaterSpread.View {
                 return WaterSpread.Cell.of(WaterSpread.Type.UNKNOWN);
             if (!c.canPlaceLiquid(null,level,p,state,Fluids.WATER.getSource()))
                 return WaterSpread.Cell.of(WaterSpread.Type.WALL);
-            int open=0;
-            var shape=state.getCollisionShape(level,p);
-            for (var side:WaterSpread.Step.values()) {
-                Direction d=Direction.valueOf(side.name());
-                if (!Shapes.mergedFaceOccludes(shape,Shapes.empty(),d)) open|=1<<side.ordinal();
-            }
-            return new WaterSpread.Cell(WaterSpread.Type.CONTAINER,open);
+            return withShape(level,p,state,WaterSpread.Type.CONTAINER);
         }
-        if (state.is(BlockTags.WASHED_AWAY_BY_FLUIDS)) return WaterSpread.Cell.of(WaterSpread.Type.WASHABLE);
+        if (state.is(BlockTags.WASHED_AWAY_BY_FLUIDS)) return withShape(level,p,state,WaterSpread.Type.WASHABLE);
         return WaterSpread.Cell.of(WaterSpread.Type.WALL);
+    }
+
+    private static WaterSpread.Cell withShape(net.minecraft.world.level.BlockGetter level, BlockPos p, BlockState state, WaterSpread.Type type) {
+        var shape=state.getCollisionShape(level,p);
+        if (shape.isEmpty()) return WaterSpread.Cell.of(type);
+        int open=0;
+        for(var side:WaterSpread.Step.values()) if (!Shapes.mergedFaceOccludes(shape,Shapes.empty(),Direction.valueOf(side.name())))
+            open|=1<<side.ordinal();
+        return new WaterSpread.Cell(type,open);
     }
 }

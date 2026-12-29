@@ -6,6 +6,7 @@
   "description": "Aim a water bucket to see its spread before pouring.",
   "authors": ["Agent Kosticka"],
   "contact": {"sources":"https://github.com/AgentKosticka/fluid-preview","issues":"https://github.com/AgentKosticka/fluid-preview/issues"},
+  "icon": "assets/fluid-preview/icon.png",
   "environment": "client",
   "entrypoints": {
     "client":["com.agentkosticka.fluidpreview.FluidPreview"],

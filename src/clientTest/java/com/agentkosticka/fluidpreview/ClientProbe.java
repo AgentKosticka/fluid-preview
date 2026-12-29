@@ -1,0 +1,160 @@
+package com.agentkosticka.fluidpreview;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.commands.arguments.EntityAnchorArgument;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.BucketItem;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.SlabBlock;
+import net.minecraft.world.level.block.state.properties.SlabType;
+import net.minecraft.world.level.material.Fluids;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
+
+public final class ClientProbe implements ClientModInitializer {
+    private static int frames;
+    public static void rendered() { frames++; }
+    private final String[] cases={"flat floor","nearest drop","slab over one outlet","two-height spill","redstone washout","drop below the source","waterlogged slab source","two equally close outlets","source over open air"};
+    private boolean started;
+    private int index,tick,waited,keyStage;
+    private com.mojang.blaze3d.platform.InputConstants.Key pinKey,damKey;
+    private BlockPos base;
+    private volatile BlockPos origin;
+    private volatile WaterSpread.Result expected;
+    private volatile String checked;
+    private volatile boolean pour;
+    private final List<String> passed=new ArrayList<>();
+
+    public void onInitializeClient() { ClientTickEvents.END_CLIENT_TICK.register(this::tick); }
+    private static void require(boolean value,String error) { if (!value) throw new AssertionError(error); }
+    private void tick(Minecraft mc) {
+        if (!started && mc.gui.screen() instanceof TitleScreen && mc.gui.overlay()==null) {
+            started=true; ClientTestWorld.open(mc); return;
+        }
+        if (mc.level==null || mc.player==null || mc.gui.screen()!=null) return;
+        var server=mc.getSingleplayerServer(); if (server==null || server.isPublished()) throw new AssertionError("Local integrated world required");
+        tick++;
+        if (tick==1) {
+            expected=null; checked=null; pour=false; origin=null; waited=0;
+            if (index==0) {
+                var screen=new Menu().getModConfigScreenFactory().create(mc.gui.screen());
+                require(screen instanceof me.shedaniel.clothconfig2.gui.AbstractConfigScreen,"Cloth screen missing");
+                require(FluidPreview.keys().size()==2,"Missing controls");
+                base=mc.player.blockPosition().above(8); frames=0;
+                pinKey=com.mojang.blaze3d.platform.InputConstants.getKey("key.keyboard.f6");
+                damKey=com.mojang.blaze3d.platform.InputConstants.getKey("key.keyboard.f7");
+                FluidPreview.keys().get(0).setKey(pinKey); FluidPreview.keys().get(1).setKey(damKey);
+                net.minecraft.client.KeyMapping.resetMapping();
+            }
+            final var p=base.above(index*7);
+            server.execute(()->{
+                var sp=server.getPlayerList().getPlayer(mc.player.getUUID());
+                make(sp.level(),p,index);
+                if (index==8) wPerch(sp.level(),p);
+                sp.teleportTo(p.getX()+.5,p.getY(),p.getZ()-1.6);
+                sp.getInventory().setItem(0,new ItemStack(Items.WATER_BUCKET)); sp.inventoryMenu.broadcastChanges();
+                expected=full(p,sp.level()); origin=p;
+            });
+            return;
+        }
+        if (origin==null) return;
+        var center=Vec3.atBottomCenterOf(origin).add(0,-.02,0);
+        var barrier=origin.east();
+        var aim=index==0 && keyStage>=1 && keyStage<=5 ? Vec3.atBottomCenterOf(barrier).add(0,-.02,0):center;
+        mc.player.lookAt(EntityAnchorArgument.Anchor.EYES,aim);
+        if (!pour && tick>24 && expected!=null && mc.player.getMainHandItem().getItem()==Items.WATER_BUCKET) {
+            if (index==0) {
+                if (!Terrain.pos(origin).equals(FluidPreview.source) || FluidPreview.result.wet().size()<5 || frames==0) {
+                    if(++waited>180) throw new AssertionError("Aiming a real bucket didn't render the floor: source="+FluidPreview.source+" wanted="+origin+" result="+FluidPreview.result.wet().size()+" frames="+frames);
+                    return;
+                }
+                if(keyStage==0) {
+                    require(FluidPreview.result.wet().keySet().equals(expected.wet().keySet()),"The visible floor preview missed open floor: "+FluidPreview.result.wet().size()+"/"+expected.wet().size());
+                    net.minecraft.client.Screenshot.grab(mc,false);
+                    net.minecraft.client.KeyMapping.click(pinKey); keyStage++; return;
+                }
+                if(keyStage==1) { require(FluidPreview.pinned!=null,"Pin key failed"); keyStage++; return; }
+                if(keyStage==2) { net.minecraft.client.KeyMapping.click(damKey); keyStage++; return; }
+                if(keyStage==3) {
+                    require(FluidPreview.DAMS.contains(Terrain.pos(barrier)) && !FluidPreview.result.wet().containsKey(Terrain.pos(barrier)),"Virtual barrier not respected");
+                    require(mc.level.getBlockState(barrier).isAir(),"Virtual barrier placed a real block");
+                    net.minecraft.client.KeyMapping.click(damKey); keyStage++; return;
+                }
+                if(keyStage==4) {
+                    require(FluidPreview.DAMS.isEmpty() && FluidPreview.result.wet().containsKey(Terrain.pos(barrier)),"Removing barrier did not restore flow");
+                    keyStage++; return;
+                }
+                if(keyStage==5) { net.minecraft.client.KeyMapping.click(pinKey); keyStage++; return; }
+                if(keyStage==6) { require(FluidPreview.pinned==null,"Unpin failed"); keyStage++; return; }
+                mc.gameMode.useItem(mc.player,InteractionHand.MAIN_HAND);
+            } else {
+                server.execute(()->{
+                    var sp=server.getPlayerList().getPlayer(mc.player.getUUID());
+                    var hit=new BlockHitResult(center, Direction.UP,origin.below(),false);
+                    require(((BucketItem)Items.WATER_BUCKET).emptyContents(sp,sp.level(),origin,hit),"vanilla bucket refused source");
+                });
+            }
+            pour=true; tick=25; return;
+        }
+        if (pour && tick==165) {
+            var p=origin; var prediction=expected; final int fixture=index;
+            server.execute(()->{
+                var level=server.getPlayerList().getPlayer(mc.player.getUUID()).level();
+                var mismatch=new ArrayList<String>(); int actual=0;
+                for(int x=-5;x<=5;x++) for(int z=-4;z<=4;z++) for(int y=-2;y<=0;y++) {
+                    var q=p.offset(x,y,z); var w=prediction.wet().get(Terrain.pos(q)); var f=level.getFluidState(q);
+                    boolean water=f.getType()==Fluids.WATER; if(water) actual++;
+                    if((w!=null)!=water || water&&(w.amount()!=f.getAmount()||w.falling()!=f.isFalling()))
+                        mismatch.add(x+","+y+","+z+" predicted="+w+" actual="+f);
+                }
+                if(fixture==4 && !prediction.wet().get(Terrain.pos(p.east(2))).atRisk()) mismatch.add("wire not marked at risk");
+                checked=cases[fixture]+": "+actual+" wet cells, "+mismatch.size()+" differences"+(mismatch.isEmpty()?"":" "+mismatch.stream().limit(12).toList());
+            });
+        }
+        if(checked!=null) {
+            String result=checked; checked=null; System.out.println("FLUID FIXTURE "+result);
+            require(result.endsWith(", 0 differences") && !result.contains(": 0 wet cells,"),result);
+            passed.add(result);
+            if(++index==cases.length){ System.out.println("FLUID PREVIEW PASS "+passed+" | rendered "+frames+" frames"); mc.stop(); return; }
+            tick=0;
+        } else if(tick>400) throw new AssertionError("Fixture timed out: "+cases[index]);
+    }
+    private static WaterSpread.Result full(BlockPos p,ServerLevel world) {
+        return WaterSpread.predict(k->{
+            var b=Terrain.block(k); return Terrain.classify(world,b,world.getBlockState(b));
+        },Terrain.pos(p),15,5);
+    }
+    private static void wPerch(ServerLevel w,BlockPos o) {
+        w.setBlockAndUpdate(o.offset(0,-1,-2),Blocks.STONE.defaultBlockState());
+    }
+    private static void make(ServerLevel w,BlockPos o,int fixture) {
+        for(int x=-5;x<=5;x++) for(int z=-4;z<=4;z++) for(int y=-3;y<=2;y++) {
+            boolean wall=y<0 || (Math.abs(x)==5 || Math.abs(z)==4) && y<=0;
+            w.setBlock(o.offset(x,y,z),(wall?Blocks.STONE:Blocks.AIR).defaultBlockState(),3);
+        }
+        if(fixture==1 || fixture==2) {
+            w.setBlockAndUpdate(o.offset(2,-1,0),Blocks.AIR.defaultBlockState());
+            w.setBlockAndUpdate(o.offset(-3,-1,0),Blocks.AIR.defaultBlockState());
+        }
+        if(fixture==2) w.setBlockAndUpdate(o.offset(2,-1,0),Blocks.STONE_SLAB.defaultBlockState().setValue(SlabBlock.TYPE,SlabType.BOTTOM));
+        if(fixture==3) for(int x=2;x<5;x++) for(int z=-3;z<=3;z++) for(int y=-2;y<0;y++)
+            w.setBlockAndUpdate(o.offset(x,y,z),Blocks.AIR.defaultBlockState());
+        if(fixture==5) w.setBlockAndUpdate(o.below(),Blocks.AIR.defaultBlockState());
+        if(fixture==6) w.setBlockAndUpdate(o,Blocks.STONE_SLAB.defaultBlockState().setValue(SlabBlock.TYPE,SlabType.BOTTOM));
+        if(fixture==8) for(int x=-4;x<=4;x++) for(int z=-3;z<=3;z++) for(int y=-2;y<0;y++) w.setBlockAndUpdate(o.offset(x,y,z),Blocks.AIR.defaultBlockState());
+        if(fixture==7) for(int x:new int[]{-2,2}) w.setBlockAndUpdate(o.offset(x,-1,0),Blocks.AIR.defaultBlockState());
+        if(fixture==4) w.setBlockAndUpdate(o.east(2),Blocks.REDSTONE_WIRE.defaultBlockState());
+    }
+}

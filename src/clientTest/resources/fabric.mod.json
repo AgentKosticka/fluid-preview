@@ -1,0 +1,1 @@
+{"schemaVersion":1,"id":"fluid-preview-probe","version":"1","name":"Fluid Preview local test","environment":"client","entrypoints":{"client":["com.agentkosticka.fluidpreview.ClientProbe"]},"mixins":["fluid_preview_probe.mixins.json"],"depends":{"fluid-preview":"*"}}

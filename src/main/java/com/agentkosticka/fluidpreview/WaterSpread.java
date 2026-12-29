@@ -10,9 +10,10 @@ import java.util.Set;
 /** A single bucket in stationary terrain. Off-world work has no reference to a client or server. */
 public final class WaterSpread {
     public enum Step {
-        NORTH(0,0,-1), SOUTH(0,0,1), WEST(-1,0,0), EAST(1,0,0), DOWN(0,-1,0);
+        NORTH(0,0,-1), SOUTH(0,0,1), WEST(-1,0,0), EAST(1,0,0), DOWN(0,-1,0), UP(0,1,0);
         final int x, y, z;
         Step(int x, int y, int z) { this.x=x; this.y=y; this.z=z; }
+        Step opposite() { return switch(this) { case NORTH->SOUTH; case SOUTH->NORTH; case EAST->WEST; case WEST->EAST; case DOWN->UP; case UP->DOWN; }; }
     }
     private static final Step[] SIDES = {Step.NORTH, Step.SOUTH, Step.WEST, Step.EAST};
     public record Pos(int x, int y, int z) {
@@ -20,7 +21,8 @@ public final class WaterSpread {
     }
     public enum Type { AIR, WASHABLE, WALL, CONTAINER, EXISTING_FLUID, UNKNOWN }
     public record Cell(Type type, int faces) {
-        public static Cell of(Type type) { return new Cell(type, 31); }
+        public static Cell of(Type type) { return new Cell(type, 63); }
+        boolean open(Step d) { return (faces & (1<<d.ordinal()))!=0; }
         boolean admitsFlow() { return type == Type.AIR || type == Type.WASHABLE; }
         boolean uncertain() { return type == Type.UNKNOWN || type == Type.EXISTING_FLUID; }
     }
@@ -60,7 +62,12 @@ public final class WaterSpread {
     }
 
     private boolean exit(Pos from, Step dir) {
-        return !from.equals(source) || (read(source).faces & (1 << dir.ordinal())) != 0;
+        var c=read(from);
+        return (wet.containsKey(from) && !(from.equals(source) && c.type==Type.CONTAINER)) || c.open(dir);
+    }
+
+    private boolean enter(Pos to, Step dir, Cell c) {
+        return c.admitsFlow() && (wet.containsKey(to) || c.open(dir.opposite()));
     }
 
     private Result run() {
@@ -73,9 +80,11 @@ public final class WaterSpread {
             if (exit(p, Step.DOWN)) {
                 Cell floor = read(below);
                 if (floor.uncertain()) { edges.add(p); continue; }
-                if (floor.admitsFlow()) {
+                if (enter(below,Step.DOWN,floor)) {
                     add(below, 8, true, Step.DOWN);
-                    continue;
+                    // The newly filled block schedules its source again. A source
+                    // then spreads sideways even though the block below contains water.
+                    if (!p.equals(source)) continue;
                 }
             }
             int next=here.amount-1;
@@ -87,8 +96,8 @@ public final class WaterSpread {
                 if (!exit(p,side) || n.equals(source)) continue;
                 Cell c=read(n);
                 if (c.uncertain()) { edges.add(p); continue; }
-                if (!c.admitsFlow()) continue;
-                int distance=nearestHole(p,n,p);
+                if (!enter(n,side,c)) continue;
+                int distance=nearestHole(p,n);
                 cost[i]=distance; best=Math.min(best,distance);
             }
             if (best<=NO_HOLE) for (int i=0;i<SIDES.length;i++) if (cost[i]==best)
@@ -98,23 +107,23 @@ public final class WaterSpread {
     }
 
     private record Search(Pos pos, int steps) {}
-    private int nearestHole(Pos origin, Pos entry, Pos edge) {
+    private int nearestHole(Pos origin, Pos entry) {
         var queue=new ArrayDeque<Search>(); var visited=new HashSet<Pos>();
         queue.add(new Search(entry,0)); visited.add(origin); visited.add(entry); visited.add(source);
         while (!queue.isEmpty()) {
             var node=queue.removeFirst(); Pos p=node.pos;
             Cell below=read(p.step(Step.DOWN));
-            if (below.admitsFlow()) return node.steps;
+            if (exit(p,Step.DOWN) && enter(p.step(Step.DOWN),Step.DOWN,below)) return node.steps;
             // An unknown branch could hide a closer outlet. Mark the known preview,
             // not the concealed block, and never search beyond it.
-            if (below.uncertain()) edges.add(edge);
+            if (below.uncertain()) edges.add(origin);
             if (node.steps>=SLOPE) continue;
             for (Step d: SIDES) {
                 Pos n=p.step(d);
-                if (!visited.add(n)) continue;
+                if (visited.contains(n) || !exit(p,d)) continue;
                 var cell=read(n);
-                if (cell.admitsFlow()) queue.addLast(new Search(n,node.steps+1));
-                else if (cell.uncertain()) edges.add(edge);
+                if (enter(n,d,cell)) { visited.add(n); queue.addLast(new Search(n,node.steps+1)); }
+                else if (cell.uncertain()) edges.add(origin);
             }
         }
         return NO_HOLE;
@@ -123,7 +132,7 @@ public final class WaterSpread {
     private void add(Pos p, int amount, boolean falling, Step from) {
         var old=wet.get(p);
         if (old!=null && old.amount>=amount) return;
-        if (wet.size()>=MAX_WET && old==null) { limited=true; return; }
+        if (wet.size()>=MAX_WET && old==null) { limited=true; if (from!=null) edges.add(p.step(from.opposite())); return; }
         wet.put(p,new Wet(amount,falling,read(p).type==Type.WASHABLE,from));
         pending.addLast(p);
     }

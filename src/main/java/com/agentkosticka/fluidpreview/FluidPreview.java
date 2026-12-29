@@ -54,7 +54,7 @@ public final class FluidPreview implements ClientModInitializer {
         boolean pinClick=pressed(pin), damClick=pressed(dam);
         if (lastLevel!=mc.level) { clear(); lastLevel=mc.level; }
         if (mc.level==null || mc.player==null || mc.player.isSpectator() || !CONFIG.enabled
-                || (mc.player.getMainHandItem().getItem()!=Items.WATER_BUCKET && mc.player.getOffhandItem().getItem()!=Items.WATER_BUCKET)) {
+                || !bucketActive(mc)) {
             clear(); return;
         }
         if (mc.gui.screen()!=null) { result=WaterSpread.Result.EMPTY; invalidate(); return; }
@@ -85,14 +85,18 @@ public final class FluidPreview implements ClientModInitializer {
         }
         result=WaterSpread.predict(new Terrain(mc.level,mc.player,DAMS),next,CONFIG.radius,CONFIG.depth);
     }
+    private static boolean bucketActive(Minecraft mc) {
+        var main=mc.player.getMainHandItem().getItem();
+        return main==Items.WATER_BUCKET || main!=Items.SPONGE && mc.player.getOffhandItem().getItem()==Items.WATER_BUCKET;
+    }
     private static WaterSpread.Pos target(Minecraft mc,BlockHitResult hit) {
         if (hit==null) return null;
         var p=hit.getBlockPos();
         var state=mc.level.getBlockState(p);
         if (!mc.player.isShiftKeyDown() && state.getBlock() instanceof AbstractCauldronBlock) return null;
         if (!mc.player.isShiftKeyDown() && state.getBlock() instanceof LiquidBlockContainer c
-                && c.canPlaceLiquid(mc.player,mc.level,p,state,Fluids.WATER.getSource()) && state.getFluidState().isEmpty())
-            return Terrain.pos(p);
+                && c.canPlaceLiquid(mc.player,mc.level,p,state,Fluids.WATER.getSource()))
+            return state.getFluidState().isEmpty()?Terrain.pos(p):null;
         var adjacent=p.relative(hit.getDirection());
         if (!mc.level.hasChunkAt(adjacent) || !mc.level.isInsideBuildHeight(adjacent)) return null;
         var next=mc.level.getBlockState(adjacent);
