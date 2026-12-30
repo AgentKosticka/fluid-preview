@@ -17,7 +17,7 @@ abstract class WaterOverlay {
     private void fluidPreview$draw(Camera camera, Frustum frustum, DeltaTracker time, LevelRenderState state, CallbackInfo ci) {
         if (!PreviewRenderer.active()) return;
         try (var collector=((LevelExtractor)(Object)this).collectPerFrameMainThreadGizmos()) {
-            PreviewRenderer.draw(frustum);
+            PreviewRenderer.draw(frustum,camera);
         }
     }
 }

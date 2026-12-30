@@ -19,7 +19,7 @@
   "fluid-preview.hud.changed": "%s changed",
   "fluid-preview.hud.dries": "%s dry out",
   "fluid-preview.hud.no_change": "Already a source",
-  "fluid-preview.hud.risk": "Washout: %s",
+  "fluid-preview.hud.risk": "At risk: %s",
   "fluid-preview.hud.partial": "Partial view",
   "fluid-preview.hud.renew_on": "Water renewal: on",
   "fluid-preview.hud.renew_off": "Water renewal: off",
@@ -71,5 +71,18 @@
   "fluid-preview.hud.renew_custom": "Uses the fluid’s source rules",
   "fluid-preview.notice.removed": "Pour removed.",
   "fluid-preview.hud.remove_key": "%s: remove",
-  "fluid-preview.hud.natural": "Existing flow changes: %s"
+  "fluid-preview.hud.natural": "Existing flow changes: %s",
+  "fluid-preview.config.compact": "Compact HUD",
+  "fluid-preview.hud.order": "%s: edit plan",
+  "fluid-preview.notice.empty": "No planned pours",
+  "fluid-preview.notice.undone": "Plan change undone",
+  "fluid-preview.notice.redone": "Plan change redone",
+  "fluid-preview.notice.no_undo": "Nothing to undo",
+  "fluid-preview.notice.no_redo": "Nothing to redo",
+  "key.fluid-preview.undo": "Undo plan change",
+  "key.fluid-preview.redo": "Redo plan change",
+  "key.fluid-preview.order": "Pour order",
+  "fluid-preview.config.sequential": "Wait between pours",
+  "fluid-preview.config.sequential.tip": "Let each liquid finish spreading before the next pour. Turn off to pour all buckets at once.",
+  "fluid-preview.order.delete": "Delete"
 }

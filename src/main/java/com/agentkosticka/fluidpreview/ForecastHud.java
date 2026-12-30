@@ -59,13 +59,13 @@ final class ForecastHud {
     static Panel sample(Font font,int guiWidth) {
         return layout(font,guiWidth,List.of(t("saved",2),t("aimed")),
             List.of(t("new",28),t("changed",9),t("risk",1),t("fire",2)),
-            List.of(t("add_key",FluidPreview.keys().get(0).getTranslatedKeyMessage()),t("clear_key",FluidPreview.keys().get(1).getTranslatedKeyMessage())));
+            FluidPreview.CONFIG.compact?List.of():List.of(t("add_key",FluidPreview.keys().get(0).getTranslatedKeyMessage()),t("clear_key",FluidPreview.keys().get(1).getTranslatedKeyMessage())));
     }
     private static void draw(GuiGraphicsExtractor g) {
         var mc=Minecraft.getInstance();var r=FluidPreview.result;var s=FluidPreview.CONFIG;
         if(!s.summary||!s.enabled||s.opacity==0||mc.level==null||mc.player==null||mc.player.isSpectator()||
             mc.gui.screen()!=null||mc.gui.hud.isHidden()||(FluidPreview.requested.isEmpty()&&r==WaterSpread.Result.EMPTY&&!FluidPreview.unsupportedHeld))return;
-        long now=mc.level.getGameTime();
+        long now=FluidPreview.clientTick();
         if(panel==null||tick!=now||level.get()!=mc.level||laidOut!=r||layoutWidth!=g.guiWidth()) {
             if(level.get()!=mc.level)level=new java.lang.ref.WeakReference<>(mc.level);
             tick=now;layoutWidth=g.guiWidth();laidOut=r;
@@ -101,18 +101,21 @@ final class ForecastHud {
             else {
                 if(wet>0)info.add(t("new",wet));
                 if(changed>0)info.add(t("changed",changed));
-                if(natural>0)info.add(t("natural",natural));
+                if(!s.compact&&natural>0)info.add(t("natural",natural));
                 if(!r.drained().isEmpty())info.add(t("dries",r.drained().size()));
                 for(var type:WaterSpread.Reaction.values()) {
                     int count=reactions.getOrDefault(type,0);
                     if(count>0)info.add(t("reaction."+type.name().toLowerCase(Locale.ROOT),count));
                 }
-                if(!r.washouts().isEmpty()&&s.washout)info.add(t("risk",r.washouts().size()));
+                if(!r.washouts().isEmpty()&&s.washout){
+                    info.add(t("risk",r.washouts().size()));
+                    if(!s.compact)info.addAll(FluidPreview.washoutNames());
+                }
                 if(!r.fireRisks().isEmpty()&&s.washout)info.add(t("fire",r.fireRisks().size()));
                 if(!r.blockedSources().isEmpty())info.add(t("blocked",r.blockedSources().size()));
                 if(!r.unknownSources().isEmpty())info.add(t("unsurveyed",r.unknownSources().size()));
                 if(r.existingSource()&&wet==0&&changed==0&&r.reactions().isEmpty()&&r.frozen().isEmpty())info.add(t("no_change"));
-                if(r.renewalMatters()) {
+                if(!s.compact&&r.renewalMatters()) {
                     if(waterPresent)info.add(t(s.renewable?"renew_on":"renew_off"));
                     if(lavaPresent)info.add(t(s.renewableLava?"renew_lava_on":"renew_lava_off"));
                     if(customPresent&&!waterPresent&&!lavaPresent)info.add(t("renew_custom"));
@@ -123,8 +126,9 @@ final class ForecastHud {
                 if(FluidPreview.guide!=null)info.add(t("trace."+FluidPreview.guide.end().name().toLowerCase(Locale.ROOT)));
             }
             if(FluidPreview.unsupportedHeld)info.add(t("unsupported_held"));
-            var hints=new ArrayList<>(FluidPreview.keyHints(mc));
-            if(s.hints&&s.directions&&!FluidPreview.SAVED.isEmpty()&&FluidPreview.displayHover()==null&&FluidPreview.guide==null)hints.add(t("aim_trace"));
+            var hints=new ArrayList<Component>();
+            if(!s.compact)hints.addAll(FluidPreview.keyHints(mc));
+            if(!s.compact&&s.hints&&s.directions&&!FluidPreview.SAVED.isEmpty()&&FluidPreview.displayHover()==null&&FluidPreview.guide==null)hints.add(t("aim_trace"));
             panel=layout(mc.font,g.guiWidth(),main,info,hints);
         }
         var p=HudPosition.placement(s.hudX,s.hudY,g.guiWidth(),g.guiHeight(),panel.width,panel.height);

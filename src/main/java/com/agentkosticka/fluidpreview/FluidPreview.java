@@ -43,10 +43,11 @@ import net.minecraft.world.phys.Vec3;
 public final class FluidPreview implements ClientModInitializer {
     static final Path FILE=FabricLoader.getInstance().getConfigDir().resolve("fluid-preview.json");
     static final Settings CONFIG=Settings.load(FILE);
-    static final Set<WaterSpread.Pos> SAVED=new LinkedHashSet<>();
+    private static final PlanHistory<WaterSpread.Pos,SavedLiquid> history=new PlanHistory<>();
+    static final Set<WaterSpread.Pos> SAVED=history.view().keySet();
     private record SavedLiquid(Fluid fluid,LiquidProfile profile,WaterSpread.Pos support) {}
     private record Aim(WaterSpread.Pos pos,WaterSpread.Pos support) {}
-    private static final Map<WaterSpread.Pos,SavedLiquid> savedLiquids=new LinkedHashMap<>();
+    private static final Map<WaterSpread.Pos,SavedLiquid> savedLiquids=history.view();
     static WaterSpread.Result result=WaterSpread.Result.EMPTY;
     static WaterSpread.Pos hover;
     // A removed pour must not turn straight back into the ordinary bucket preview.
@@ -59,9 +60,10 @@ public final class FluidPreview implements ClientModInitializer {
     static boolean pending,updating,lastSeen,unsupportedHeld;
     private static WaterSpread.Result inspectedResult;
     private static WaterSpread.Pos inspectedCell;
-    private static KeyMapping add,clear;
+    private static KeyMapping add,clear,undo,redo,order;
     private static ClientLevel lastLevel;
     private static long tickNumber;
+    static long clientTick(){return tickNumber;}
     static final long SURVEY_SLICE_NS=2_000_000L;
     // The survey grows along known fluid paths; this is only an outer visibility
     // guard, not a shallow box around a bucket. No unloaded chunk is requested.
@@ -73,7 +75,7 @@ public final class FluidPreview implements ClientModInitializer {
     private static Set<WaterSpread.Pos> extendedSaved=Set.of();
     private static int expandedRadius,expandedDepth;
     private static long nextExtensionCheck;
-        private static boolean reachDirty;
+    private static boolean reachDirty;
     // Session-local union of cells actually surveyed from a player's real eye.
     // It never reads newly hidden terrain. The result indicates when a cell
     // came from this last-seen snapshot rather than the current viewpoint.
@@ -90,7 +92,20 @@ public final class FluidPreview implements ClientModInitializer {
             var list=new ArrayList<>(saved);list.add(aimed);return List.copyOf(list);
         }
     }
-    private record Completed(Plan plan,WaterSpread.Result result,long finishedTick,boolean lastSeen) {}
+    private record Completed(Plan plan,WaterSpread.Result result,long finishedTick,boolean lastSeen,List<Component> names) {}
+    static List<Component> washoutNames(){return displayed==null?List.of():displayed.names;}
+    private static List<Component> namesFor(WaterSpread.Result forecast){
+        var counts=new java.util.HashMap<Block,Integer>();
+        for(var pos:forecast.washouts()){
+            var block=observedBlocks.get(pos);
+            if(block!=null)counts.merge(block,1,Integer::sum);
+        }
+        return counts.entrySet().stream()
+                .sorted(Map.Entry.<Block,Integer>comparingByValue().reversed()
+                        .thenComparing(e->BuiltInRegistries.BLOCK.getKey(e.getKey()).toString()))
+                .map(e->(Component)Component.literal(e.getValue()+" × ").append(e.getKey().getName()))
+                .toList();
+    }
     private record Job(Plan plan,RealForecast.Job survey) {}
     private static Completed baseline,displayed;
     private static Job job;
@@ -98,6 +113,9 @@ public final class FluidPreview implements ClientModInitializer {
     public void onInitializeClient() {
         var group=KeyMapping.Category.register(Identifier.fromNamespaceAndPath("fluid-preview","main"));
         add=key("add",InputConstants.KEY_K,group);clear=key("clear",InputConstants.KEY_U,group);
+        undo=key("undo",InputConstants.KEY_LBRACKET,group);
+        redo=key("redo",InputConstants.KEY_RBRACKET,group);
+        order=key("order",InputConstants.KEY_J,group);
         ForecastHud.register();
         PlanningIndicator.register();
         ClientTickEvents.END_CLIENT_TICK.register(FluidPreview::tick);
@@ -105,7 +123,11 @@ public final class FluidPreview implements ClientModInitializer {
     private static KeyMapping key(String id,int defaultKey,KeyMapping.Category group) {
         return KeyMappingHelper.registerKeyMapping(new KeyMapping("key.fluid-preview."+id,defaultKey,group));
     }
-    static List<KeyMapping> keys() { return List.of(add,clear); }
+    static List<KeyMapping> keys() { return List.of(add,clear,undo,redo,order); }
+    static String liquidId(WaterSpread.Pos p){return savedLiquids.get(p).profile.id();}
+    static void applyDraft(List<WaterSpread.Pos> positions){
+        if(history.applyDraft(positions)){clearSuppression();invalidate();}
+    }
     static Set<WaterSpread.Pos> displaySaved() {return shownSaved;}
     static WaterSpread.Pos displayHover() {
         if(displayed==null||displayed.plan.aimed==null)return null;
@@ -134,14 +156,14 @@ public final class FluidPreview implements ClientModInitializer {
     }
     static void invalidate() {
         baseline=null;realForecasts.clear();resetExtensions();
-        if(SAVED.isEmpty())remembered.clear();
+        if(SAVED.isEmpty()){remembered.clear();observedBlocks.clear();}
         // Config changes invalidate physics and geometry, not the actual
         // observations in a saved world session. Water renewal is recalculated
         // by the new survey using the current setting.
         hide();
     }
     static void reset() {
-        SAVED.clear();savedLiquids.clear();hover=null;aimedTarget=null;clearSuppression();aimedBucket=ItemStack.EMPTY;requested=List.of();invalidate();
+        history.reset();hover=null;aimedTarget=null;clearSuppression();aimedBucket=ItemStack.EMPTY;requested=List.of();invalidate();
     }
     private static void clearSuppression() {
         suppressedHover=null;suppressedSupport=null;suppressedEye=null;suppressedDirection=null;suppressedReaction=null;
@@ -151,7 +173,11 @@ public final class FluidPreview implements ClientModInitializer {
                 &&mc.player.getEyePosition().distanceToSqr(suppressedEye)<.0225
                 &&mc.player.getViewVector(1).dot(suppressedDirection)>.9998;
     }
-    private static void remember(WaterSpread.Pos pos,WaterSpread.Cell cell) {
+    private static final Map<WaterSpread.Pos,Block> observedBlocks=new java.util.HashMap<>();
+    private static void remember(WaterSpread.Pos pos,Terrain.Sample sample) {
+        var cell=sample.cell();
+        if(cell.type()!=WaterSpread.Type.WASHABLE)observedBlocks.remove(pos);
+        else observedBlocks.put(pos,sample.block());
         realForecasts.observe(pos,cell);
         if(cell.uncertain()) {
             // We have a newer visible observation, even if its custom fluid or
@@ -162,7 +188,8 @@ public final class FluidPreview implements ClientModInitializer {
         if(remembered.size()>(extensionAnchors.isEmpty()?MAX_REMEMBERED:MAX_EXPANDED_REMEMBERED)) {
             var it=remembered.keySet().iterator();
             while(it.hasNext()) {
-                if(!SAVED.contains(it.next())) {it.remove();break;}
+                var key=it.next();
+                if(!SAVED.contains(key)) {it.remove();observedBlocks.remove(key);break;}
             }
         }
     }
@@ -224,8 +251,9 @@ public final class FluidPreview implements ClientModInitializer {
             var old=remembered.get(candidate);
             if(old!=null){
                 var seen=terrain.sample(candidate);
-                if(seen.observed()&&!old.equals(seen.cell())){
-                    remember(candidate,seen.cell());reachDirty=true;
+                if(seen.observed()&&(!old.equals(seen.cell())||
+                        old.type()==WaterSpread.Type.WASHABLE&&observedBlocks.get(candidate)!=seen.block())){
+                    remember(candidate,seen);reachDirty=true;
                 }
             }
             if(System.nanoTime()>=deadline)return;
@@ -264,7 +292,7 @@ public final class FluidPreview implements ClientModInitializer {
         for(var choice:candidates) {
             var p=choice.getKey();var observed=terrain.sample(p);
             if(!observed.observed()||observed.cell().uncertain())continue;
-            remember(p,observed.cell());
+            remember(p,observed);
             boolean geometry=result.frontier().contains(p)&&extensionAnchors.size()<MAX_EXTENSION_ANCHORS;
             if(geometry)for(var a:extensionAnchors)if(Math.abs(a.x()-p.x())+Math.abs(a.y()-p.y())+Math.abs(a.z()-p.z())<8){geometry=false;break;}
             if(geometry){
@@ -281,7 +309,7 @@ public final class FluidPreview implements ClientModInitializer {
             for(var side:WaterSpread.Step.values()) {
                 var n=p.step(side);var prior=remembered.get(n);var seen=terrain.sample(n);
                 if(seen.observed()&&!seen.cell().uncertain()&&(prior==null||!prior.equals(seen.cell()))){
-                    remember(n,seen.cell());reachDirty=true;realForecasts.clear();return;
+                    remember(n,seen);reachDirty=true;realForecasts.clear();return;
                 }
                 if(System.nanoTime()>=deadline)return;
             }
@@ -309,7 +337,7 @@ public final class FluidPreview implements ClientModInitializer {
             if(eye.distanceToSqr(Vec3.atCenterOf(Terrain.block(p)))<=MAX_VIEW_DISTANCE*MAX_VIEW_DISTANCE) {
                 var sample=terrain.sample(p);
                 if(sample.observed()) {
-                    remember(p,sample.cell());
+                    remember(p,sample);
                     return new RealForecast.Observation(sample.cell(),false);
                 }
             }
@@ -327,7 +355,7 @@ public final class FluidPreview implements ClientModInitializer {
         },()->tickNumber,()->{
             var eye=mc.player.getEyePosition();
             return new RealForecast.Eye(eye.x,eye.y,eye.z);
-        });
+        },CONFIG.sequential);
         return new Job(plan,solver);
     }
     private static boolean same(Completed complete,Plan plan) {
@@ -335,25 +363,43 @@ public final class FluidPreview implements ClientModInitializer {
     }
     private static void tick(Minecraft mc) {
         tickNumber++;
-        boolean addClick=pressed(add),clearClick=pressed(clear);
+        boolean addClick=pressed(add);
+        KeyMapping action=null;
+        if(pressed(order))action=order;
+        if(pressed(undo))action=undo;
+        if(pressed(redo))action=redo;
+        if(pressed(clear))action=clear;
         if(lastLevel!=mc.level) {reset();lastLevel=mc.level;}
         if(mc.level==null||mc.player==null){reset();return;}
-        boolean cleared=false;
-        if(clearClick&&mc.gui.screen()==null) {
-            if(conflicts(mc,clear))say(mc,"key_conflict");
-            else {SAVED.clear();savedLiquids.clear();clearSuppression();invalidate();cleared=true;}
-        }
         if(mc.player.isSpectator()||!CONFIG.enabled
                 ||mc.gui.screen()!=null||mc.gui.hud.isHidden()||CONFIG.opacity==0) {
             hover=null;aimedTarget=null;aimedBucket=ItemStack.EMPTY;requested=List.of();hide();return;
         }
-
+        if(action!=null) {
+            if(conflicts(mc,action))say(mc,"key_conflict");
+            else if(action==order) {
+                if(!SAVED.isEmpty()){
+                    mc.gui.setScreen(new OrderScreen(List.copyOf(SAVED)));
+                    return;
+                }
+                say(mc,"empty");
+            } else if(action==clear) {
+                history.clear();
+                clearSuppression();
+                invalidate();
+            } else if(history.step(action==redo)) {
+                clearSuppression();
+                invalidate();
+                say(mc,action==redo?"redone":"undone");
+            } else say(mc,action==redo?"no_redo":"no_undo");
+        }
         var stack=bucket(mc);
         var liquid=LiquidRegistry.fluid(stack);
         var profile=liquid==null||liquid==Fluids.EMPTY||!LiquidRegistry.standardBucket(stack)
                 ?null:LiquidRegistry.profile(liquid,mc.level,CONFIG.renewable,CONFIG.renewableLava);
         unsupportedHeld=!stack.isEmpty()&&profile==null;
-        var pick=mc.player.pick(mc.player.blockInteractionRange(),1,false);
+        if(profile==null&&SAVED.isEmpty()&&!addClick&&requested.isEmpty()&&suppressedHover==null)return;
+        var pick=profile==null?null:mc.player.pick(mc.player.blockInteractionRange(),1,false);
         var hit=pick instanceof BlockHitResult b&&b.getType()==HitResult.Type.BLOCK&&!b.isWorldBorderHit()?b:null;
         if(hit!=null) {
             var eye=mc.player.getEyePosition();var end=hit.getLocation();
@@ -383,17 +429,16 @@ public final class FluidPreview implements ClientModInitializer {
             else clearSuppression();
         }
         aimedTarget=target;
-        if(addClick&&!cleared) {
+        if(addClick&&action==null) {
             if(conflicts(mc,add))say(mc,"key_conflict");
             else if(unsupportedHeld)say(mc,"unsupported_liquid");
             else if(target==null)say(mc,"no_target");
             else if(SAVED.contains(target)) {
-                SAVED.remove(target);savedLiquids.remove(target);
+                history.remove(target);
                 suppressedHover=target;suppressedSupport=aim.support;
                 suppressedReaction=suppressedSupport==null?null:result.reactions().get(suppressedSupport);
                 suppressedEye=mc.player.getEyePosition();suppressedDirection=mc.player.getViewVector(1);
-                job=null;
-                show(displayed);
+                invalidate();
                 if(!CONFIG.summary||SAVED.isEmpty())say(mc,"removed");
             }
             else if(SAVED.size()>=WaterSpread.MAX_SOURCES)say(mc,"limit");
@@ -401,18 +446,18 @@ public final class FluidPreview implements ClientModInitializer {
                 var inspected=new Terrain(mc.level,mc.player,CONFIG.renewable,CONFIG.renewableLava).sample(target);
                 if(!inspected.observed()||inspected.cell().uncertain())say(mc,"no_target");
                 else {
-                    SAVED.add(target);savedLiquids.put(target,new SavedLiquid(liquid,profile,aim.support));clearSuppression();
+                    history.add(target,new SavedLiquid(liquid,profile,aim.support));clearSuppression();
                     // A newly saved origin is already an actual observation.
                     // Preserve it even if the player immediately turns away
                     // before a multi-source solver has time to reach that seed.
-                    remember(target,inspected.cell());
+                    remember(target,inspected);
                     job=null;
                     // Saving the currently displayed combined pour changes a
                     // source marker, not its hydraulics. Promote that exact
                     // completed calculation immediately instead of blanking it.
                     var promoted=new Plan(savedPours(mc.level),null);
                     if(displayed!=null&&displayed.plan.pours().equals(promoted.pours())) {
-                        baseline=new Completed(promoted,displayed.result,displayed.finishedTick,displayed.lastSeen);
+                        baseline=new Completed(promoted,displayed.result,displayed.finishedTick,displayed.lastSeen,displayed.names);
                         show(baseline);
                     }
                     if(!CONFIG.summary)say(mc,"added");
@@ -458,7 +503,7 @@ public final class FluidPreview implements ClientModInitializer {
         if(job!=null) {
             var done=job.survey.advance(System.nanoTime()+SURVEY_SLICE_NS);
             if(done!=null) {
-                var complete=new Completed(job.plan,done,tickNumber,job.survey.lastSeen());
+                var complete=new Completed(job.plan,done,tickNumber,job.survey.lastSeen(),namesFor(done));
                 boolean savedOnly=job.plan.aimed==null;
                 job=null;
                 if(savedOnly) {
@@ -603,6 +648,8 @@ public final class FluidPreview implements ClientModInitializer {
             hints.add(Component.translatable("fluid-preview.hud.remove_key",add.getTranslatedKeyMessage()));
         else if(aimedTarget!=null&&SAVED.size()<WaterSpread.MAX_SOURCES)
             hints.add(Component.translatable("fluid-preview.hud.add_key",add.getTranslatedKeyMessage()));
+        if(!SAVED.isEmpty()&&!order.isUnbound()&&!conflicts(mc,order))
+            hints.add(Component.translatable("fluid-preview.hud.order",order.getTranslatedKeyMessage()));
         if(clear.isUnbound()||conflicts(mc,clear))hints.add(Component.translatable("fluid-preview.hud.bind_clear"));
         else if(!SAVED.isEmpty())hints.add(Component.translatable("fluid-preview.hud.clear_key",clear.getTranslatedKeyMessage()));
         return hints;

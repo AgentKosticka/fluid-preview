@@ -11,7 +11,7 @@ import org.slf4j.LoggerFactory;
 
 final class Settings {
     private static final Gson JSON=new GsonBuilder().setPrettyPrinting().create();
-    boolean enabled=true, directions=true, washout=true, boundaries=true, summary=true,
+    boolean sequential=true, compact=false, enabled=true, directions=true, washout=true, boundaries=true, summary=true,
             renewable=true, renewableLava=false, hints=true;
     static final int DEFAULT_RADIUS=16,DEFAULT_DEPTH=72,MAX_RADIUS=32,MAX_DEPTH=128;
     int opacity=40, radius=DEFAULT_RADIUS, depth=DEFAULT_DEPTH;

@@ -156,10 +156,12 @@ final class RealForecast {
         private final Supplier<Eye> eye;
         private Entry real;
         private WaterSpread virtual;
+        private final boolean sequential;
         private boolean validated,remembered,lateWet;
         private int retries;
         Job(Cache cache,Scope scope,Object owner,List<Pour> pours,Observer observer,
-            Supplier<Collection<Pos>> wetSeeds,LongSupplier ticks,Supplier<Eye> eye) {
+            Supplier<Collection<Pos>> wetSeeds,LongSupplier ticks,Supplier<Eye> eye,boolean sequential) {
+            this.sequential=sequential;
             this.cache=cache;this.scope=scope;this.owner=owner;this.pours=List.copyOf(pours);
             this.observer=observer;this.wetSeeds=wetSeeds;this.ticks=ticks;this.eye=eye;
         }
@@ -180,7 +182,7 @@ final class RealForecast {
                     var actual=observer.read(p);remembered|=actual.remembered;
                     if(!actual.cell.uncertain()&&actual.cell.water()>0&&!real.cells.containsKey(p))lateWet=true;
                     return actual.cell;
-                },real.snapshot,pours,List.of(),scope.radius,scope.depth,scope.renew,scope.expanded);
+                },real.snapshot,pours,List.of(),scope.radius,scope.depth,scope.renew,scope.expanded,sequential);
             }
             Result done=virtual.advance(deadline);
             if(done==null)return null;

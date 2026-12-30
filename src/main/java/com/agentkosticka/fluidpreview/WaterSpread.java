@@ -117,6 +117,7 @@ public final class WaterSpread {
     private final boolean renew;
     private int seedIndex,ticks,readsInSlice;
     private long deadline,virtualTime,enqueueOrder;
+    private boolean sequential;
     private boolean capturing,limited,renewalMatters,initialized,finished,valid,approximate;
     private Result result;
     private static final class Pause extends RuntimeException {private Pause(){super(null,null,false,false);}}
@@ -183,9 +184,14 @@ public final class WaterSpread {
         return fromBaseline(view,snapshot,hypothetical,additionalAnchors,radius,depth,renew,false);
     }
     public static WaterSpread fromBaseline(View view,Baseline snapshot,List<Pour> hypothetical,List<Pos> additionalAnchors,int radius,int depth,boolean renew,boolean expanded){
+        return fromBaseline(view,snapshot,hypothetical,additionalAnchors,radius,depth,renew,expanded,true);
+    }
+    static WaterSpread fromBaseline(View view,Baseline snapshot,List<Pour> hypothetical,List<Pos> additionalAnchors,
+                                    int radius,int depth,boolean renew,boolean expanded,boolean sequential){
         if(snapshot==null)throw new IllegalArgumentException("Baseline is not settled");
         var centres=new LinkedHashSet<>(snapshot.anchors);centres.addAll(additionalAnchors);
         var job=new WaterSpread(view,hypothetical,List.of(),List.copyOf(centres),radius,depth,renew,true,expanded);
+        job.sequential=sequential;
         job.baselineRunning=false;job.baselineSnapshot=snapshot;job.baselineChanges=snapshot.changes;job.baselineReactions=snapshot.reactions;
         job.cache.putAll(snapshot.original);job.changes.putAll(snapshot.changes);job.reactions.putAll(snapshot.reactions);
         job.discovered.addAll(snapshot.discovered);job.washed.addAll(snapshot.washed);job.active.addAll(snapshot.active);
@@ -313,14 +319,18 @@ public final class WaterSpread {
         pending.clear();pendingReactions.clear();
     }
     private void begin(){
-        // All input buckets occur before the first scheduled liquid tick.
-        // Changes and immediate solidification happen in insertion order.
+        // Return to advance() between pours so the same queue, elapsed time
+        // and terrain changes carry over, even across client tick boundaries.
         while(seedIndex<pours.size()){
             Pour pour=pours.get(seedIndex);Pos p=pour.pos;var profile=pour.liquid;
+            if((sequential||pour.support!=null)&&!queue.isEmpty()){
+                if(ticks<maxTicks)return;
+                // Unsettled flow can change the next placement or its support.
+                limited=true;
+                while(seedIndex<pours.size())unknownSources.add(pours.get(seedIndex++).pos);
+                break;
+            }
             if(pour.support!=null){
-                // A dependent bucket uses a solid face produced by all earlier
-                // pours. Allow those pours to finish their liquid ticks first.
-                if(!queue.isEmpty()&&ticks<maxTicks)return;
                 Cell support=land(pour.support);
                 if(support.uncertain()||limited&&!reactions.containsKey(pour.support)){
                     unknownSources.add(p);seedIndex++;continue;
@@ -459,7 +469,9 @@ public final class WaterSpread {
         if(floor.uncertain()){if(open(p,Step.DOWN)){edges.add(witness);unresolved.add(below);}return false;}
         var b=content(below);
         return pass(p,Step.DOWN,below)&&(b.code>0&&same(b.liquid,profile)||flowable(below,FALL,profile)||
-            lava(profile)&&water(b.liquid)&&floor.admitsFlow());
+            // The slope search counts a drop onto the other liquid even
+            // when contact will solidify it before the next downward tick.
+            (lava(profile)&&water(b.liquid)||water(profile)&&lava(b.liquid))&&floor.admitsFlow());
     }
     private int nextWater(Pos p,Pos witness,LiquidProfile profile){
         int strongest=0,sources=0;boolean unknown=false;

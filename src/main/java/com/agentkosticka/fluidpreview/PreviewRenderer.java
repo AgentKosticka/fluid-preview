@@ -32,10 +32,10 @@ public final class PreviewRenderer {
     public static boolean active() {
         var gui=net.minecraft.client.Minecraft.getInstance().gui;
         return gui.screen()==null&&!gui.hud.isHidden()&&FluidPreview.CONFIG.enabled&&FluidPreview.CONFIG.opacity>0&&
-            (!FluidPreview.result.wet().isEmpty()||!FluidPreview.result.frozen().isEmpty()||!FluidPreview.result.reactions().isEmpty()||
+            (!FluidPreview.displaySaved().isEmpty()||!FluidPreview.result.wet().isEmpty()||!FluidPreview.result.frozen().isEmpty()||!FluidPreview.result.reactions().isEmpty()||
              !FluidPreview.result.fireRisks().isEmpty()||!FluidPreview.result.drained().isEmpty()||!FluidPreview.result.washouts().isEmpty());
     }
-    public static void draw(Frustum frustum) {
+    public static void draw(Frustum frustum,net.minecraft.client.Camera camera) {
         var r=FluidPreview.result;var config=FluidPreview.CONFIG;
         var shownSaved=FluidPreview.displaySaved();var aimed=FluidPreview.displayHover();
         var style=new Style(config.opacity,config.washout,config.directions,config.boundaries);
@@ -47,6 +47,7 @@ public final class PreviewRenderer {
         var eye=mc.player.getEyePosition();
         loaded.clear();
         for(var t:mesh)if(visible(t,frustum,mc,eye,loaded,false))Gizmos.addGizmo(t.drawing);
+        if(!shownSaved.isEmpty())drawNumbers(camera,frustum,mc,shownSaved,config.opacity);
         var guide=FluidPreview.guide;
         if(guide==null || !config.directions){cachedGuide=null;guideResult=null;guideMesh=List.of();}
         else {
@@ -54,6 +55,32 @@ public final class PreviewRenderer {
                 cachedGuide=guide;guideResult=r;guideOpacity=config.opacity;guideMesh=guideMesh(r,guide,guideOpacity);
             }
             for(var t:guideMesh)if(visible(t,frustum,mc,eye,loaded,true))Gizmos.addGizmo(t.drawing);
+        }
+    }
+    private static void drawNumbers(net.minecraft.client.Camera camera,Frustum frustum,Minecraft mc,Set<Pos> saved,int opacity){
+        // Keep the label clear of the diamond even when looking straight down.
+        var up=new Vec3(camera.upVector());
+        var left=new Vec3(camera.leftVector());
+        var towards=new Vec3(camera.forwardVector()).scale(-.012);
+        int number=0;
+        for(var p:FluidPreview.SAVED){
+            number++;
+            if(!saved.contains(p))continue;
+            var center=new Vec3(p.x()+.5,p.y()+.96,p.z()+.5);
+            double distance=center.distanceTo(camera.position());
+            float scale=(float)Math.clamp(distance*.082,.32,.88);
+            var point=center.add(up.scale(.30+.25*scale));
+            var style=TextGizmo.Style.forColorAndCentered(color(0xffffff,opacity*8)).withScale(scale);
+            String label=Integer.toString(number);
+            var x=left.scale((number<10?.23:.41)*scale);
+            var y=up.scale(.32*scale);
+            var back=point.add(up.scale(-.22*scale));
+            int bg=color(0x101b26,Math.min(210,opacity*6));
+            var tile=new Tile(new AABB(Terrain.block(p)).inflate(.6,1,.6),(g,f)->{
+                g.addQuad(back.add(x).add(y),back.add(x).subtract(y),back.subtract(x).subtract(y),back.subtract(x).add(y),bg);
+                g.addText(point.add(towards),label,style);
+            });
+            if(visible(tile,frustum,mc,camera.position(),loaded,false))Gizmos.addGizmo(tile.drawing);
         }
     }
     private static boolean visible(Tile tile,Frustum frustum,Minecraft mc,Vec3 eye,Long2ByteOpenHashMap loaded,boolean whole) {

@@ -28,14 +28,15 @@ final class Terrain implements WaterSpread.View {
     static WaterSpread.Pos pos(BlockPos p) { return new WaterSpread.Pos(p.getX(),p.getY(),p.getZ()); }
     static BlockPos block(WaterSpread.Pos p) { return new BlockPos(p.x(),p.y(),p.z()); }
 
-    record Sample(WaterSpread.Cell cell,boolean observed){}
+    record Sample(WaterSpread.Cell cell,boolean observed,net.minecraft.world.level.block.Block block){}
     @Override public WaterSpread.Cell read(WaterSpread.Pos k){ return sample(k).cell(); }
     Sample sample(WaterSpread.Pos k){
         eye=player.getEyePosition();
         BlockPos p=block(k);
         if(!world.isInsideBuildHeight(p)||!world.hasChunkAt(p)||!world.getWorldBorder().isWithinBounds(p)||!surveyed(p))
-            return new Sample(WaterSpread.Cell.of(WaterSpread.Type.UNKNOWN),false);
-        return new Sample(classify(world,p,world.getBlockState(p),renewable,renewableLava),true);
+            return new Sample(WaterSpread.Cell.of(WaterSpread.Type.UNKNOWN),false,null);
+        var state=world.getBlockState(p);
+        return new Sample(classify(world,p,state,renewable,renewableLava),true,state.getBlock());
     }
 
     private boolean surveyed(BlockPos p) {

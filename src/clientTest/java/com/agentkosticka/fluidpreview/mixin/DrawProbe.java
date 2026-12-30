@@ -9,5 +9,5 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(value=PreviewRenderer.class,remap=false)
 abstract class DrawProbe {
     @Inject(method="draw",at=@At("HEAD"))
-    private static void draw(Frustum frustum, CallbackInfo ci) { ClientProbe.rendered(); }
+    private static void draw(Frustum frustum, net.minecraft.client.Camera camera, CallbackInfo ci) { ClientProbe.rendered(); }
 }

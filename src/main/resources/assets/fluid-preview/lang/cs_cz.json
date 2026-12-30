@@ -19,7 +19,7 @@
   "fluid-preview.hud.changed": "Změna proudu: %s",
   "fluid-preview.hud.dries": "Vyschne: %s",
   "fluid-preview.hud.no_change": "Už je tu zdroj",
-  "fluid-preview.hud.risk": "Odplavení: %s",
+  "fluid-preview.hud.risk": "Ohrožené bloky: %s",
   "fluid-preview.hud.partial": "Neúplný výhled",
   "fluid-preview.hud.renew_on": "Obnova vody: ano",
   "fluid-preview.hud.renew_off": "Obnova vody: ne",
@@ -71,5 +71,18 @@
   "fluid-preview.hud.renew_custom": "Podle pravidel obnovy kapaliny",
   "fluid-preview.notice.removed": "Umístění odebráno.",
   "fluid-preview.hud.remove_key": "%s: odebrat",
-  "fluid-preview.hud.natural": "Změny stávajícího proudu: %s"
+  "fluid-preview.hud.natural": "Změny stávajícího proudu: %s",
+  "fluid-preview.config.compact": "Stručný přehled",
+  "fluid-preview.hud.order": "%s: upravit plán",
+  "fluid-preview.notice.empty": "Plán je prázdný",
+  "fluid-preview.notice.undone": "Změna plánu vrácena",
+  "fluid-preview.notice.redone": "Změna plánu obnovena",
+  "fluid-preview.notice.no_undo": "Není co vrátit",
+  "fluid-preview.notice.no_redo": "Není co obnovit",
+  "key.fluid-preview.undo": "Vrátit změnu plánu",
+  "key.fluid-preview.redo": "Obnovit změnu plánu",
+  "key.fluid-preview.order": "Pořadí vylití",
+  "fluid-preview.config.sequential": "Čekat mezi vylitími",
+  "fluid-preview.config.sequential.tip": "Další kbelík se vylije, až se kapalina rozteče. Vypni pro současné vylití všech kbelíků.",
+  "fluid-preview.order.delete": "Smazat"
 }

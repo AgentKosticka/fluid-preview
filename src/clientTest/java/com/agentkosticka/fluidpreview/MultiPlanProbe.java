@@ -18,6 +18,29 @@ final class MultiPlanProbe {
     private com.mojang.blaze3d.platform.InputConstants.Key add;
     private com.mojang.blaze3d.platform.InputConstants.Key clear;
     private void shot(Minecraft mc,String name){net.minecraft.client.Screenshot.grab(mc.gameDirectory,name+".png",mc.gameRenderer.mainRenderTarget(),1,c->{});}
+    void orderScreen(Minecraft mc,OrderScreen screen){
+        if(stage==25||stage==27){
+            if(++wait==4)HudPositionProbe.press(screen,HudPositionProbe.button(screen,"fluid-preview.order.delete"));
+            if(wait==7){
+                if(FluidPreview.SAVED.size()!=2)throw new AssertionError("Delete committed before Done");
+                HudPositionProbe.press(screen,HudPositionProbe.button(screen,stage==25?"gui.cancel":"gui.done"));
+                next();
+            }
+            return;
+        }
+        if(stage!=22)throw new AssertionError("Unexpected order screen");
+        if(++wait==4){
+            var down=screen.children().stream().filter(n->n instanceof net.minecraft.client.gui.components.Button)
+                    .map(n->(net.minecraft.client.gui.components.Button)n)
+                    .filter(n->n.getMessage().getString().equals("↓")&&n.active).findFirst().orElseThrow();
+            HudPositionProbe.press(screen,down);
+        }
+        if(wait==8)shot(mc,"09-order");
+        if(wait>=10){
+            HudPositionProbe.press(screen,HudPositionProbe.button(screen,"gui.done"));
+            stage=23;wait=0;
+        }
+    }
     boolean tick(Minecraft mc) {
         var server=mc.getSingleplayerServer();var id=mc.player.getUUID();
         if(stage==0) {
@@ -36,7 +59,7 @@ final class MultiPlanProbe {
         if(base==null)return false;
         var a=Terrain.pos(base);var b=Terrain.pos(base.east(2));var c=Terrain.pos(base.east(12));
         if(++wait>230)throw new AssertionError("Multiple placement stage "+stage+" saved "+FluidPreview.SAVED+", hover "+FluidPreview.hover+", placed "+FluidPreview.result.placed()+", partial "+FluidPreview.result.partial()+" blocked "+FluidPreview.result.blockedSources()+" at "+mc.player.position());
-        BlockPos aimed=stage<=2?base:stage<=5||stage==14||stage==15?base.east(2):base.east(12);
+        BlockPos aimed=stage<=2?base:stage<=5||stage==24||stage==14||stage==15?base.east(2):base.east(12);
         mc.player.lookAt(EntityAnchorArgument.Anchor.EYES,Vec3.atBottomCenterOf(aimed).add(0,-.013,0));
         switch(stage) {
             case 1->{
@@ -58,6 +81,7 @@ final class MultiPlanProbe {
             case 4->{
                 if(wait<10||!FluidPreview.SAVED.equals(Set.of(a,b))||!FluidPreview.result.placed().containsAll(Set.of(a,b)))return false;
                 if(!toggled){KeyMapping.click(add);stage=14;wait=0;return false;}
+                shot(mc,"11-numbered");
                 server.execute(()->{
                     var sp=server.getPlayerList().getPlayer(id);sp.getAbilities().flying=true;sp.onUpdateAbilities();sp.teleportTo(base.getX()+1.5,base.getY()+5,base.getZ()+4);
                     sp.setItemInHand(InteractionHand.MAIN_HAND,new ItemStack(Items.STICK));sp.inventoryMenu.broadcastChanges();
@@ -72,12 +96,52 @@ final class MultiPlanProbe {
             }
             case 15->{
                 if(wait<5||!FluidPreview.SAVED.equals(Set.of(a,b))||!FluidPreview.result.placed().containsAll(Set.of(a,b)))return false;
+                KeyMapping.click(FluidPreview.keys().get(4).getDefaultKey());
+                stage=22;wait=0;
+            }
+            case 23->{
+                if(wait<4)return false;
+                if(!java.util.List.copyOf(FluidPreview.SAVED).equals(java.util.List.of(b,a)))throw new AssertionError("Reorder failed");
+                KeyMapping.click(FluidPreview.keys().get(2).getDefaultKey());
+                stage=21;wait=0;
+            }
+            case 21->{
+                if(wait<3)return false;
+                if(!java.util.List.copyOf(FluidPreview.SAVED).equals(java.util.List.of(a,b)))throw new AssertionError("Undo order failed");
+                KeyMapping.click(FluidPreview.keys().get(4).getDefaultKey());
+                stage=25;wait=0;
+            }
+            case 26->{
+                if(wait<3)return false;
+                if(!FluidPreview.SAVED.equals(Set.of(a,b)))throw new AssertionError("Cancel deleted a pour");
+                KeyMapping.click(FluidPreview.keys().get(4).getDefaultKey());
+                next();
+            }
+            case 28->{
+                if(wait<3)return false;
+                if(!FluidPreview.SAVED.equals(Set.of(b)))throw new AssertionError("Delete failed");
+                KeyMapping.click(FluidPreview.keys().get(2).getDefaultKey());
+                next();
+            }
+            case 29->{
+                if(wait<3)return false;
+                if(!java.util.List.copyOf(FluidPreview.SAVED).equals(java.util.List.of(a,b)))throw new AssertionError("Undo delete failed");
                 toggled=true;stage=4;wait=0;
             }
             case 5->{
                 if(wait<24||!mc.player.getMainHandItem().is(Items.STICK)||!FluidPreview.result.placed().containsAll(Set.of(a,b)))return false;
                 if(FluidPreview.hover!=null||!FluidPreview.SAVED.equals(Set.of(a,b)))throw new AssertionError("Tool switch erased or added a pour");
+                if(FluidPreview.washoutNames().stream().noneMatch(n->n.getString().contains(Blocks.REDSTONE_WIRE.getName().getString())))
+                    throw new AssertionError("Missing redstone in washout list: "+FluidPreview.washoutNames());
                 shot(mc,"04-two-saved");
+                stage=24;wait=0;
+            }
+            case 24->{
+                if(wait==2)FluidPreview.CONFIG.compact=true;
+                if(wait==6)shot(mc,"10-compact");
+                if(wait<9)return false;
+                FluidPreview.CONFIG.compact=false;
+                stage=5;
                 server.execute(()->{var sp=server.getPlayerList().getPlayer(id);sp.getAbilities().flying=false;sp.onUpdateAbilities();sp.teleportTo(base.getX()+12.5,base.getY(),base.getZ()-2);sp.setItemInHand(InteractionHand.MAIN_HAND,new ItemStack(Items.WATER_BUCKET));sp.inventoryMenu.broadcastChanges();});next();
             }
             case 6->{

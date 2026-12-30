@@ -51,6 +51,9 @@ public final class Menu implements ModMenuApi {
                     .setTooltip(t("boundaries.tip")).setSaveConsumer(v->s.boundaries=v).build());
             display.addEntry(e.startBooleanToggle(t("summary"),s.summary).setDefaultValue(true)
                     .setSaveConsumer(v->s.summary=v).build());
+            display.addEntry(e.startBooleanToggle(t("compact"),s.compact).setDefaultValue(false).setSaveConsumer(v->s.compact=v).build());
+            display.addEntry(e.startBooleanToggle(t("sequential"),s.sequential).setDefaultValue(true)
+                    .setTooltip(t("sequential.tip")).setSaveConsumer(v->s.sequential=v).build());
             display.addEntry(e.startBooleanToggle(t("renewable"),s.renewable).setDefaultValue(true)
                     .setTooltip(t("renewable.tip")).setSaveConsumer(v->s.renewable=v).build());
             display.addEntry(e.startBooleanToggle(t("renewable_lava"),s.renewableLava).setDefaultValue(false)

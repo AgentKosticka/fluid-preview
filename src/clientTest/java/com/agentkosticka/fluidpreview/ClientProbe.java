@@ -79,6 +79,7 @@ public final class ClientProbe implements ClientModInitializer {
             if(hudDone&&"hud".equals(System.getProperty("fluid.preview.probe"))){System.out.println("FLUID PREVIEW PASS HUD");mc.stop();}
             return;
         }
+        if(mc.gui.screen() instanceof OrderScreen screen){plans.orderScreen(mc,screen);return;}
         if(mc.gui.screen()!=null)return;
         mc.gui.toastManager().clear(); // Disposable fixtures unlock recipes; keep those toasts out of the screenshots.
         var server=mc.getSingleplayerServer(); if (server==null || server.isPublished()) throw new AssertionError("Local integrated world required");
@@ -160,7 +161,7 @@ public final class ClientProbe implements ClientModInitializer {
             if (index==0) {
                 var screen=new Menu().getModConfigScreenFactory().create(mc.gui.screen());
                 require(screen instanceof me.shedaniel.clothconfig2.gui.AbstractConfigScreen,"Cloth screen missing");
-                require(FluidPreview.keys().size()==2,"Missing controls");
+                require(FluidPreview.keys().size()==5,"Missing controls");
                 base=mc.player.blockPosition().above(8); frames=0;
                 addKey=FluidPreview.keys().get(0).getDefaultKey();
                 clearKey=FluidPreview.keys().get(1).getDefaultKey();
@@ -184,7 +185,7 @@ public final class ClientProbe implements ClientModInitializer {
         if (origin==null) return;
         var center=Vec3.atBottomCenterOf(origin).add(0,-.02,0);
         var second=origin.east();
-        var aim=index==0 && keyStage>=1 && keyStage<=3 ? Vec3.atBottomCenterOf(second).add(0,-.02,0):center;
+        var aim=index==0 && keyStage>=1 && keyStage<=7 ? Vec3.atBottomCenterOf(second).add(0,-.02,0):center;
         mc.player.lookAt(EntityAnchorArgument.Anchor.EYES,aim);
         if (!pour && tick>24 && expected!=null && mc.player.getMainHandItem().getItem()==Items.WATER_BUCKET) {
             if (index==0) {
@@ -198,8 +199,23 @@ public final class ClientProbe implements ClientModInitializer {
                     net.minecraft.client.KeyMapping.click(addKey); keyStage++; return;
                 }
                 if(keyStage==1) {require(FluidPreview.SAVED.contains(Terrain.pos(origin)),"Add key failed");keyStage++;return;}
-                if(keyStage==2) {net.minecraft.client.KeyMapping.click(clearKey);keyStage++;return;}
-                if(keyStage==3) {require(FluidPreview.SAVED.isEmpty(),"Clear key failed");keyStage=7;return;}
+                if(keyStage==2) {mc.gui.hud.toggle();net.minecraft.client.KeyMapping.click(clearKey);keyStage++;return;}
+                if(keyStage==3) {
+                    require(!FluidPreview.SAVED.isEmpty(),"F1 allowed clear");
+                    mc.gui.hud.toggle();FluidPreview.CONFIG.enabled=false;
+                    net.minecraft.client.KeyMapping.click(clearKey);keyStage++;return;
+                }
+                if(keyStage==4) {
+                    require(!FluidPreview.SAVED.isEmpty(),"Disabled mod allowed clear");
+                    FluidPreview.CONFIG.enabled=true;
+                    net.minecraft.client.KeyMapping.click(clearKey);keyStage++;return;
+                }
+                if(keyStage==5||keyStage==6) {
+                    require(FluidPreview.SAVED.isEmpty()==(keyStage==5),"Clear or undo failed");
+                    net.minecraft.client.KeyMapping.click(FluidPreview.keys().get(keyStage-3).getDefaultKey());
+                    keyStage++;return;
+                }
+                if(keyStage==7) {require(FluidPreview.SAVED.isEmpty(),"Redo failed");keyStage++;return;}
                 if(!Terrain.pos(origin).equals(FluidPreview.hover))return;
                 mc.gameMode.useItem(mc.player,InteractionHand.MAIN_HAND);
             } else {

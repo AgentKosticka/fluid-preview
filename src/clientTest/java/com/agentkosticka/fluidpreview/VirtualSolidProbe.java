@@ -101,11 +101,16 @@ final class VirtualSolidProbe {
             case 7->{
                 if(wait<8||!FluidPreview.SAVED.equals(Set.of(support,water,third))||
                     !FluidPreview.displaySaved().equals(Set.of(support,water,third))||!kind(r,third,"minecraft:water"))return false;
-                unchanged(mc,base);next();
+                unchanged(mc,base);
+                // Settled lava also makes cobblestone between the original eye
+                // and the water. Approach from above to reach its floor directly.
+                server.execute(()->server.getPlayerList().getPlayer(id).teleportTo(
+                        base.getX()+1.5,base.getY()+1.5,base.getZ()+.5));
+                next();
             }
             case 8->{
                 // K on the original saved water removes the cause of the obsidian.
-                if(wait<8)return false;
+                if(wait<8||Math.abs(mc.player.getZ()-base.getZ()-.5)>.1)return false;
                 KeyMapping.click(add);next();
             }
             case 9->{

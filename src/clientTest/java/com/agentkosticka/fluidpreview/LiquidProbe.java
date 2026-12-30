@@ -28,6 +28,7 @@ final class LiquidProbe {
     private record Forecast(Scene scene,Map<Pos,Before> before,Result result){}
     private final List<Scene> scenes=new ArrayList<>();
     private final List<Forecast> expected=new ArrayList<>();
+    private Scene hill;
     private boolean running;
     private volatile String report;private volatile Throwable failure;
     private int stage;private long start;
@@ -54,7 +55,7 @@ final class LiquidProbe {
         if(failure!=null)throw new AssertionError("Native liquid fixture failed",failure);
         if(stage==3)return true;
         if(running){if(report!=null){System.out.println("FLUID LIQUID "+report);report=null;running=false;stage++;start=mc.level.getGameTime();}return false;}
-        if(stage==1&&mc.level.getGameTime()-start<300||stage==2&&mc.level.getGameTime()-start<450)return false;
+        if(stage==1&&mc.level.getGameTime()-start<480||stage==2&&mc.level.getGameTime()-start<450)return false;
         running=true;var server=mc.getSingleplayerServer();var id=mc.player.getUUID();
         server.execute(()->{
             try{
@@ -75,8 +76,27 @@ final class LiquidProbe {
                         for(int y=0;y<=60;y++)w.setBlock(bottom.offset(x,y,z),Blocks.AIR.defaultBlockState(),2);
                     }
                     scenes.add(new Scene("60-block waterfall",w,bottom,8,0,60,List.of(pour(w,bottom.above(60),false))));
+                    // Forecast both buckets on dry ground, then let native lava settle before adding water.
+                    var ledge=base.offset(0,0,-28);
+                    for(int x=-16;x<=16;x++)for(int z=-16;z<=16;z++)
+                        for(int y=-4;y<(x<0?3:x<3?0:-3);y++)
+                            w.setBlock(ledge.offset(x,y,z),Blocks.SMOOTH_STONE.defaultBlockState(),2);
+                    var lava=ledge.east();
+                    var water=ledge.west().above(3);
+                    hill=new Scene("lava before water",w,ledge,15,-3,3,List.of(pour(w,lava,true),pour(w,water,false)));
+                    View terrain=p->Terrain.classify(w,Terrain.block(p),w.getBlockState(Terrain.block(p)));
+                    var dry=WaterSpread.settled(terrain,List.of(),List.of(),List.of(Terrain.pos(ledge)),32,12,true);
+                    dry.advance(Long.MAX_VALUE);
+                    var prediction=WaterSpread.fromBaseline(terrain,dry.baseline(),hill.pours,List.of(),32,12,true).advance(Long.MAX_VALUE);
+                    if(prediction.reactions().size()!=20)throw new AssertionError("Unexpected hill forecast "+prediction.reactions());
+                    expected.add(new Forecast(hill,snapshot(hill),prediction));
+                    if(!((BucketItem)Items.LAVA_BUCKET).emptyContents(sp,w,lava,new BlockHitResult(Vec3.atBottomCenterOf(lava),Direction.UP,lava.below(),false)))
+                        throw new AssertionError("Hill lava placement failed");
                     report="initialized "+scenes.size()+" rooms in Overworld and Nether";
                 }else if(stage==1){
+                    var water=Terrain.block(hill.pours.getLast().pos());
+                    if(!((BucketItem)Items.WATER_BUCKET).emptyContents(sp,w,water,new BlockHitResult(Vec3.atBottomCenterOf(water),Direction.UP,water.below(),false)))
+                        throw new AssertionError("Hill water placement failed");
                     for(var scene:scenes){
                         var actual=snapshot(scene);
                         var r=predictLiquids(p->{

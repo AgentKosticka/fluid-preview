@@ -23,7 +23,7 @@ final class HudPositionProbe {
 
     private void next(){stage++;wait=0;}
     private static MouseButtonEvent event(double x,double y){return new MouseButtonEvent(x,y,new MouseButtonInfo(com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT,0));}
-    private static void press(Screen screen,AbstractWidget button){
+    static void press(Screen screen,AbstractWidget button){
         var e=event(button.getX()+button.getWidth()/2d,button.getY()+button.getHeight()/2d);
         if(!screen.mouseClicked(e,false))throw new AssertionError("Native button did not receive click: "+button.getMessage());
         screen.mouseReleased(e);
@@ -33,7 +33,7 @@ final class HudPositionProbe {
             .filter(x->x.getFieldName().equals(Component.translatable("fluid-preview.config.reposition_hud"))).findFirst().orElseThrow();
         return (AbstractWidget)e.children().getFirst();
     }
-    private static Button button(Screen screen,String key) {
+    static Button button(Screen screen,String key) {
         return screen.children().stream().filter(n->n instanceof Button).map(n->(Button)n)
             .filter(n->n.getMessage().equals(Component.translatable(key))).findFirst().orElseThrow();
     }
