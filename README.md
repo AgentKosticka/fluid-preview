@@ -9,6 +9,10 @@
 
 Aim a bucket at a block to see where water or lava would flow before you pour. Test a water channel, check whether a lava pour will meet a source or a stream, or see which torches a spill could wash away. Your world stays unchanged.
 
+[![A saved pour crossing two drops in a dry stone channel](https://cdn.modrinth.com/data/5ZOd0SsY/images/0385cd06ef791889826a4d0dafcf63b6e96a52e4.webp)](https://modrinth.com/mod/fluid-preview/gallery)
+
+*One saved pour crosses two drops in the stone channel. The blue overlay and arrows show the forecast; the channel itself is still dry.*
+
 ## Plan a pour
 
 - **Hold a bucket and aim.** Chevrons show the current, crosses mark blocks at risk of washout, and an exclamation mark warns where lava could start a fire.
