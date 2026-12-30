@@ -65,6 +65,9 @@ public final class ClientProbe implements ClientModInitializer {
             if(!redstoneDone)redstoneDone=redstone.tick(mc);
             else if(offhand.tick(mc)){System.out.println("FLUID PREVIEW PASS native redstone and offhand clicks");mc.stop();}return;
         }
+        if ("trace".equals(System.getProperty("fluid.preview.probe"))) {
+            if(visual.tick(mc)){System.out.println("FLUID PREVIEW PASS native current trace");mc.stop();}return;
+        }
         if ("visual".equals(System.getProperty("fluid.preview.probe"))) {
             if(!visualDone)visualDone=visual.tick(mc);
             else if(!barriersDone)barriersDone=barriers.tick(mc);
@@ -97,8 +100,8 @@ public final class ClientProbe implements ClientModInitializer {
                 require(screen instanceof me.shedaniel.clothconfig2.gui.AbstractConfigScreen,"Cloth screen missing");
                 require(FluidPreview.keys().size()==2,"Missing controls");
                 base=mc.player.blockPosition().above(8); frames=0;
-                pinKey=com.mojang.blaze3d.platform.InputConstants.getKey("key.keyboard.f6");
-                damKey=com.mojang.blaze3d.platform.InputConstants.getKey("key.keyboard.f7");
+                pinKey=com.mojang.blaze3d.platform.InputConstants.getKey("key.keyboard.f19");
+                damKey=com.mojang.blaze3d.platform.InputConstants.getKey("key.keyboard.f20");
                 FluidPreview.keys().get(0).setKey(pinKey); FluidPreview.keys().get(1).setKey(damKey);
                 net.minecraft.client.KeyMapping.resetMapping();
             }

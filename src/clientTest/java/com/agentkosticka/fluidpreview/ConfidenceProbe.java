@@ -35,7 +35,9 @@ final class ConfidenceProbe {
         if(base==null)return false;
         if(++wait>210)throw new AssertionError("Open dam stage "+stage+" at "+mc.player.position()+" survey="+FluidPreview.source+"; "+FluidPreview.comparison+"; dams "+FluidPreview.DAMS+"; wet "+FluidPreview.result.wet().size()+"; view partial "+FluidPreview.result.partial()+"; risk "+FluidPreview.result.washouts()+"; hand "+mc.player.getMainHandItem());
         var dam=base.east(4);var wire=base.east(7);var aimed=stage<=2?base:dam;
-        mc.player.lookAt(EntityAnchorArgument.Anchor.EYES,Vec3.atBottomCenterOf(aimed).add(0,-.013,0));
+        // Once the first slab is down, aim at its upper face to add the second half.
+        double height=testedSlab && (stage==6||stage==7)?.496:-.013;
+        mc.player.lookAt(EntityAnchorArgument.Anchor.EYES,Vec3.atBottomCenterOf(aimed).add(0,height,0));
         switch(stage) {
             case 1->{
                 if(wait<12 || !Terrain.pos(base).equals(FluidPreview.source) || !FluidPreview.result.washouts().contains(Terrain.pos(wire)))return false;
@@ -61,7 +63,7 @@ final class ConfidenceProbe {
                 net.minecraft.client.Screenshot.grab(mc.gameDirectory,"04-confirmed-protection.png",mc.gameRenderer.mainRenderTarget(),1,c->{});
                 System.out.println("FLUID VISUAL confirmed protection from a real visible viewpoint: "+delta);
                 s.execute(()->{var sp=s.getPlayerList().getPlayer(id);
-                    sp.getAbilities().flying=false;sp.onUpdateAbilities();sp.teleportTo(base.getX()+2.1,base.getY(),base.getZ()+1.4);
+                    sp.getAbilities().flying=false;sp.onUpdateAbilities();sp.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);sp.teleportTo(base.getX()+2.1,base.getY(),base.getZ()+1.4);
                     sp.setItemInHand(InteractionHand.MAIN_HAND,new ItemStack(Items.STONE_SLAB));sp.inventoryMenu.broadcastChanges();});next();
             }
             case 6->{
@@ -77,6 +79,8 @@ final class ConfidenceProbe {
                 if(wait<8||!part.is(Blocks.STONE_SLAB)||!part.hasProperty(net.minecraft.world.level.block.SlabBlock.TYPE))return false;
                 var type=part.getValue(net.minecraft.world.level.block.SlabBlock.TYPE);
                 if(type!=(testedSlab?net.minecraft.world.level.block.state.properties.SlabType.DOUBLE:net.minecraft.world.level.block.state.properties.SlabType.BOTTOM))return false;
+                if(!mc.player.getMainHandItem().isEmpty())return false;
+                if(!FluidPreview.building||FluidPreview.pinned==null)throw new AssertionError("Using the last slab in Survival discarded the pinned plan");
                 s.execute(()->{var sp=s.getPlayerList().getPlayer(id);sp.setItemInHand(InteractionHand.MAIN_HAND,new ItemStack(Items.WATER_BUCKET));sp.inventoryMenu.broadcastChanges();});next();
             }
             case 8->{
@@ -93,7 +97,8 @@ final class ConfidenceProbe {
             }
             case 9->{
                 if(wait<5||FluidPreview.pinned!=null||!FluidPreview.DAMS.isEmpty())return false;
-                System.out.println("FLUID VISUAL half slab stayed hypothetical; hand-built double slab was checked against actual terrain");return true;
+                s.execute(()->s.getPlayerList().getPlayer(id).setGameMode(net.minecraft.world.level.GameType.CREATIVE));
+                System.out.println("FLUID VISUAL Survival: both empty stacks retained the plan, half slab stayed hypothetical, double slab was checked against real terrain");return true;
             }
         }
         return false;

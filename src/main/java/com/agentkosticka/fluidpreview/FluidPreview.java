@@ -81,7 +81,10 @@ public final class FluidPreview implements ClientModInitializer {
             var main=mc.player.getMainHandItem();
             boolean blocks=main.getItem() instanceof net.minecraft.world.item.BlockItem
                 || main.isEmpty() && mc.player.getOffhandItem().getItem() instanceof net.minecraft.world.item.BlockItem;
-            if(pinned==null||DAMS.isEmpty()||!blocks) { clear();hadBucket=false;return; }
+            // Survival empties the selected slot when the last block is placed.
+            // Keep an existing blueprint long enough to switch back to the bucket.
+            boolean spentStack=building && main.isEmpty();
+            if(pinned==null||DAMS.isEmpty()||!blocks&&!spentStack) { clear();hadBucket=false;return; }
             if(!building) {building=true;source=pinned;result=WaterSpread.Result.EMPTY;invalidate();}
             if(pinClick && !mc.player.isShiftKeyDown() && mc.gui.screen()==null && !mc.gui.hud.isHidden()) {
                 if(conflicts(mc,pin))say(mc,"key_conflict");else {clear();say(mc,"unpin");}

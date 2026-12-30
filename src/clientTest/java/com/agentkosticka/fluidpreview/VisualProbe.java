@@ -25,8 +25,8 @@ final class VisualProbe {
     boolean tick(Minecraft mc) {
         var s=mc.getSingleplayerServer();var id=mc.player.getUUID();
         if(stage==0) {
-            pin=com.mojang.blaze3d.platform.InputConstants.getKey("key.keyboard.f6");
-            FluidPreview.keys().get(0).setKey(pin);net.minecraft.client.KeyMapping.resetMapping();
+            pin=FluidPreview.keys().get(0).getDefaultKey();
+            FluidPreview.keys().get(0).setKey(pin);FluidPreview.keys().get(1).setKey(com.mojang.blaze3d.platform.InputConstants.UNKNOWN);net.minecraft.client.KeyMapping.resetMapping();
             s.execute(()->{
                 var sp=s.getPlayerList().getPlayer(id);var w=sp.level();// The parity rooms occupy several stories. Keep the visual gutter in its own open sky.
                 var o=new BlockPos(sp.blockPosition().getX(),160,sp.blockPosition().getZ());

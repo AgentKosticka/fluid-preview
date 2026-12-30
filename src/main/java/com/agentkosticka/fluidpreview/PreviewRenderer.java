@@ -40,7 +40,11 @@ public final class PreviewRenderer {
     }
     private static List<Tile> guideMesh(Result r,ForecastSurface.Guide guide,int opacity) {
         var built=new ArrayList<Tile>();Vec3 previous=null;
-        int pale=color(PALE,opacity*6),under=color(0x163448,opacity*4),light=color(0xffffff,opacity*6);
+        // Even 254 alpha selects vanilla’s translucent no-depth-write pass: the real
+        // river then tints the path blue. Solid ink stays depth-tested against terrain.
+        // Leave the water fill itself translucent, and still allow very faint settings.
+        int ink=Math.min(255,opacity*255/20);
+        int pale=color(PALE,ink),under=color(0x163448,ink),light=color(0xf5fbff,ink);
         for(var p:guide.points()) {
             Vec3 c=at(r,p,.5,.5,.070);
             if(previous!=null){

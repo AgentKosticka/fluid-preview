@@ -17,7 +17,7 @@ final class ForecastHud {
     private static WaterSpread.Result last;
     private static int dry,changed,risk;
     private static List<net.minecraft.util.FormattedCharSequence> laidOut=List.of();
-    private static net.minecraft.client.multiplayer.ClientLevel layoutLevel;
+    private static java.lang.ref.WeakReference<net.minecraft.client.multiplayer.ClientLevel> layoutLevel=new java.lang.ref.WeakReference<>(null);
     private static WaterSpread.Result layoutResult;
     private static long layoutTick=Long.MIN_VALUE;
     private static int layoutWidth,statusCount,panelWidth;
@@ -40,10 +40,11 @@ final class ForecastHud {
         if(!FluidPreview.CONFIG.summary || !PreviewRenderer.active()) return;
         var mc=Minecraft.getInstance();var r=FluidPreview.result;
         long tick=mc.level.getGameTime();
-        if(layoutLevel==mc.level && layoutTick==tick && layoutResult==r && layoutWidth==g.guiWidth()) {
+        if(layoutLevel.get()==mc.level && layoutTick==tick && layoutResult==r && layoutWidth==g.guiWidth()) {
             render(g,mc);return;
         }
-        layoutLevel=mc.level;layoutTick=tick;layoutResult=r;layoutWidth=g.guiWidth();
+        if(layoutLevel.get()!=mc.level)layoutLevel=new java.lang.ref.WeakReference<>(mc.level);
+        layoutTick=tick;layoutResult=r;layoutWidth=g.guiWidth();
         if(last!=r) {
             last=r;dry=changed=0;risk=r.washouts().size();
             for(var e:r.wet().entrySet()) {
