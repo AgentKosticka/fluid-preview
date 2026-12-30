@@ -28,12 +28,12 @@ final class OffhandProbe {
             });stage++;wait=0;return false;
         }
         if(base==null)return false;
-        if(++wait>160)throw new AssertionError("Offhand "+item+" stage "+stage+" forecast="+FluidPreview.source+", expected "+base+"; actual="+mc.level.getBlockState(base)+"; held="+mc.player.getMainHandItem());
+        if(++wait>160)throw new AssertionError("Offhand "+item+" stage "+stage+" forecast="+FluidPreview.hover+", expected "+base+"; actual="+mc.level.getBlockState(base)+"; held="+mc.player.getMainHandItem());
         mc.player.lookAt(EntityAnchorArgument.Anchor.EYES,Vec3.atBottomCenterOf(base).add(0,-.012,0));
         if(stage==1) {
             if(wait<12 || !(mc.hitResult instanceof BlockHitResult pick)||!pick.getBlockPos().equals(base.below())||pick.getDirection()!=Direction.UP || !mc.player.getMainHandItem().is(item))return false;
-            if(index<2&&!Terrain.pos(base).equals(FluidPreview.source))return false;
-            if(index==2&&FluidPreview.source!=null)throw new AssertionError("Placeable main hand must take priority over an offhand bucket");
+            if(index<2&&!Terrain.pos(base).equals(FluidPreview.hover))return false;
+            if(index==2&&FluidPreview.hover!=null)throw new AssertionError("Placeable main hand must take priority over an offhand bucket");
             ((UseInvoker)mc).fluidProbe$rightClick();stage++;wait=0;
         }else {
             if(index<2?!mc.level.getFluidState(base).isSource():!mc.level.getBlockState(base).is(Blocks.COBBLESTONE))return false;

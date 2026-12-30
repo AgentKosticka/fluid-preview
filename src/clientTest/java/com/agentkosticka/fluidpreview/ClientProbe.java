@@ -39,12 +39,13 @@ public final class ClientProbe implements ClientModInitializer {
     private final MergeProbe merges=new MergeProbe();
     private final VisualProbe visual=new VisualProbe();
     private final RedstoneClickProbe redstone=new RedstoneClickProbe();
-    private final BarrierProbe barriers=new BarrierProbe();
-    private final ConfidenceProbe confidence=new ConfidenceProbe();
+    private final MultiPlanProbe plans=new MultiPlanProbe();
+    private final HudPositionProbe hud=new HudPositionProbe();
+    private boolean hudDone;
     private final OffhandProbe offhand=new OffhandProbe();
-    private boolean handsDone,mergesDone,visualDone,barriersDone,confidenceDone,redstoneDone;
+    private boolean handsDone,mergesDone,visualDone,plansDone,redstoneDone;
     private int index,tick,waited,keyStage,handStage,handTicks;
-    private com.mojang.blaze3d.platform.InputConstants.Key pinKey,damKey;
+    private com.mojang.blaze3d.platform.InputConstants.Key addKey,clearKey;
     private BlockPos base;
     private volatile BlockPos origin;
     private volatile WaterSpread.Result expected;
@@ -58,7 +59,13 @@ public final class ClientProbe implements ClientModInitializer {
         if (!started && mc.gui.screen() instanceof TitleScreen && mc.gui.overlay()==null) {
             started=true; ClientTestWorld.open(mc); return;
         }
-        if (mc.level==null || mc.player==null || mc.gui.screen()!=null) return;
+        if(mc.level==null||mc.player==null)return;
+        if(!hudDone&&("all".equals(System.getProperty("fluid.preview.probe","all"))||"hud".equals(System.getProperty("fluid.preview.probe")))){
+            hudDone=hud.tick(mc);
+            if(hudDone&&"hud".equals(System.getProperty("fluid.preview.probe"))){System.out.println("FLUID PREVIEW PASS HUD");mc.stop();}
+            return;
+        }
+        if(mc.gui.screen()!=null)return;
         mc.gui.toastManager().clear(); // Disposable fixtures unlock recipes; keep those toasts out of the screenshots.
         var server=mc.getSingleplayerServer(); if (server==null || server.isPublished()) throw new AssertionError("Local integrated world required");
         if ("clicks".equals(System.getProperty("fluid.preview.probe"))) {
@@ -70,11 +77,10 @@ public final class ClientProbe implements ClientModInitializer {
         }
         if ("visual".equals(System.getProperty("fluid.preview.probe"))) {
             if(!visualDone)visualDone=visual.tick(mc);
-            else if(!barriersDone)barriersDone=barriers.tick(mc);
-            else if(confidence.tick(mc)){System.out.println("FLUID PREVIEW PASS visual workflow | "+timing());mc.stop();}return;
+            else if(plans.tick(mc)){System.out.println("FLUID PREVIEW PASS visual workflow | "+timing());mc.stop();}return;
         }
-        if ("builder".equals(System.getProperty("fluid.preview.probe"))) {
-            if(confidence.tick(mc)){System.out.println("FLUID PREVIEW PASS confirmed builder workflow | "+timing());mc.stop();}return;
+        if ("plan".equals(System.getProperty("fluid.preview.probe"))) {
+            if(plans.tick(mc)){System.out.println("FLUID PREVIEW PASS multi-source controls | "+timing());mc.stop();}return;
         }
         if ("merges".equals(System.getProperty("fluid.preview.probe"))) {
             if(merges.tick(mc)) {System.out.println("FLUID PREVIEW PASS native merge suite");mc.stop();}return;
@@ -83,8 +89,7 @@ public final class ClientProbe implements ClientModInitializer {
             if(!handsDone) handsDone=testHands(mc);
             else if(!mergesDone) mergesDone=merges.tick(mc);
             else if(!visualDone)visualDone=visual.tick(mc);
-            else if(!barriersDone)barriersDone=barriers.tick(mc);
-            else if(!confidenceDone)confidenceDone=confidence.tick(mc);
+            else if(!plansDone)plansDone=plans.tick(mc);
             else if(!redstoneDone)redstoneDone=redstone.tick(mc);
             else if(offhand.tick(mc)) {
                 System.out.println("FLUID PREVIEW PASS "+passed+" | rendered "+frames+" frames | bucket eligibility passed | "+timing());
@@ -100,9 +105,9 @@ public final class ClientProbe implements ClientModInitializer {
                 require(screen instanceof me.shedaniel.clothconfig2.gui.AbstractConfigScreen,"Cloth screen missing");
                 require(FluidPreview.keys().size()==2,"Missing controls");
                 base=mc.player.blockPosition().above(8); frames=0;
-                pinKey=com.mojang.blaze3d.platform.InputConstants.getKey("key.keyboard.f19");
-                damKey=com.mojang.blaze3d.platform.InputConstants.getKey("key.keyboard.f20");
-                FluidPreview.keys().get(0).setKey(pinKey); FluidPreview.keys().get(1).setKey(damKey);
+                addKey=FluidPreview.keys().get(0).getDefaultKey();
+                clearKey=FluidPreview.keys().get(1).getDefaultKey();
+                FluidPreview.keys().get(0).setKey(addKey); FluidPreview.keys().get(1).setKey(clearKey);
                 net.minecraft.client.KeyMapping.resetMapping();
             }
             final var p=base.above(index*7);
@@ -121,39 +126,30 @@ public final class ClientProbe implements ClientModInitializer {
         }
         if (origin==null) return;
         var center=Vec3.atBottomCenterOf(origin).add(0,-.02,0);
-        var barrier=origin.east();
-        var aim=index==0 && keyStage>=1 && keyStage<=5 ? Vec3.atBottomCenterOf(barrier).add(0,-.02,0):center;
+        var second=origin.east();
+        var aim=index==0 && keyStage>=1 && keyStage<=3 ? Vec3.atBottomCenterOf(second).add(0,-.02,0):center;
         mc.player.lookAt(EntityAnchorArgument.Anchor.EYES,aim);
         if (!pour && tick>24 && expected!=null && mc.player.getMainHandItem().getItem()==Items.WATER_BUCKET) {
             if (index==0) {
-                if (!Terrain.pos(origin).equals(FluidPreview.source) || FluidPreview.result.wet().size()<5 || frames==0) {
-                    if(++waited>180) throw new AssertionError("Aiming a real bucket didn't render the floor: source="+FluidPreview.source+" wanted="+origin+" result="+FluidPreview.result.wet().size()+" frames="+frames);
+                if (keyStage==0 && (!Terrain.pos(origin).equals(FluidPreview.hover) || FluidPreview.result.wet().size()<5 || frames==0)) {
+                    if(++waited>180) throw new AssertionError("Aiming a real bucket didn't render the floor: source="+FluidPreview.hover+" wanted="+origin+" result="+FluidPreview.result.wet().size()+" frames="+frames);
                     return;
                 }
                 if(keyStage==0) {
                     require(FluidPreview.result.wet().keySet().equals(expected.wet().keySet()),"The visible floor preview missed open floor: "+FluidPreview.result.wet().size()+"/"+expected.wet().size());
                     net.minecraft.client.Screenshot.grab(mc,false);
-                    net.minecraft.client.KeyMapping.click(pinKey); keyStage++; return;
+                    net.minecraft.client.KeyMapping.click(addKey); keyStage++; return;
                 }
-                if(keyStage==1) { require(FluidPreview.pinned!=null,"Pin key failed"); keyStage++; return; }
-                if(keyStage==2) { net.minecraft.client.KeyMapping.click(damKey); keyStage++; return; }
-                if(keyStage==3) {
-                    require(FluidPreview.DAMS.contains(Terrain.pos(barrier)) && !FluidPreview.result.wet().containsKey(Terrain.pos(barrier)),"Virtual barrier not respected");
-                    require(mc.level.getBlockState(barrier).isAir(),"Virtual barrier placed a real block");
-                    net.minecraft.client.KeyMapping.click(damKey); keyStage++; return;
-                }
-                if(keyStage==4) {
-                    require(FluidPreview.DAMS.isEmpty() && FluidPreview.result.wet().containsKey(Terrain.pos(barrier)),"Removing barrier did not restore flow");
-                    keyStage++; return;
-                }
-                if(keyStage==5) { net.minecraft.client.KeyMapping.click(pinKey); keyStage++; return; }
-                if(keyStage==6) { require(FluidPreview.pinned==null,"Unpin failed"); keyStage++; return; }
+                if(keyStage==1) {require(FluidPreview.SAVED.contains(Terrain.pos(origin)),"Add key failed");keyStage++;return;}
+                if(keyStage==2) {net.minecraft.client.KeyMapping.click(clearKey);keyStage++;return;}
+                if(keyStage==3) {require(FluidPreview.SAVED.isEmpty(),"Clear key failed");keyStage=7;return;}
+                if(!Terrain.pos(origin).equals(FluidPreview.hover))return;
                 mc.gameMode.useItem(mc.player,InteractionHand.MAIN_HAND);
             } else {
                 if (index==1) {
                     // Looking down into this channel from a perch leaves the nearer outlet visible.
                     var cells=FluidPreview.result.wet();
-                    if (!Terrain.pos(origin).equals(FluidPreview.source) || !cells.containsKey(Terrain.pos(origin.east(2).below()))) {
+                    if (!Terrain.pos(origin).equals(FluidPreview.hover) || !cells.containsKey(Terrain.pos(origin.east(2).below()))) {
                         if (++waited<90) return;
                         throw new AssertionError("Aimed channel preview missed visible drop: "+cells);
                     }
@@ -212,9 +208,9 @@ public final class ClientProbe implements ClientModInitializer {
                 && pick.getBlockPos().equals(table) && pick.getDirection()==Direction.UP;
         handTicks++;
         if (handTicks<8) return false;
-        require(handTicks<140,"Hand fixture timed out at stage "+handStage+"; aimed="+tableAimed+" source="+FluidPreview.source);
+        require(handTicks<140,"Hand fixture timed out at stage "+handStage+"; aimed="+tableAimed+" source="+FluidPreview.hover);
         if (!tableAimed) return false;
-        var predicted=Terrain.pos(table.above()).equals(FluidPreview.source);
+        var predicted=Terrain.pos(table.above()).equals(FluidPreview.hover);
         switch (handStage) {
             case 1 -> {
                 if (!player.getMainHandItem().is(Items.WATER_BUCKET) || player.isShiftKeyDown()) return false;

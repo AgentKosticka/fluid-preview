@@ -6,9 +6,10 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.List;
 import java.util.Set;
 
-/** Water ticks caused by a proposed pour and its test barriers, in a read-only survey. */
+/** Settled water after all hypothetical buckets are placed, in a bounded read-only survey. */
 public final class WaterSpread {
     public enum Step {
         NORTH(0,0,-1), SOUTH(0,0,1), WEST(-1,0,0), EAST(1,0,0), DOWN(0,-1,0), UP(0,1,0);
@@ -52,22 +53,26 @@ public final class WaterSpread {
     }
     public enum Dry {GROUND, BANK}
     public record Result(Map<Pos,Wet> wet,Map<Pos,Integer> drained,Set<Pos> frozen,Set<Pos> washouts,Set<Pos> uncertainEdges,boolean partial,boolean limited,
-            Map<Pos,Integer> surface, Map<Pos,Integer> oldSurface,Map<Pos,Byte> openCorners,Map<Pos,Dry> dry,Map<Pos,Current> currents,boolean renewalMatters,boolean existingSource) {
-        public static final Result EMPTY=new Result(Map.of(),Map.of(),Set.of(),Set.of(),Set.of(),false,false,Map.of(),Map.of(),Map.of(),Map.of(),Map.of(),false,false);
+            Map<Pos,Integer> surface, Map<Pos,Integer> oldSurface,Map<Pos,Byte> openCorners,Map<Pos,Dry> dry,Map<Pos,Current> currents,boolean renewalMatters,boolean existingSource,Set<Pos> placed,Set<Pos> blockedSources,Set<Pos> unknownSources) {
+        public static final Result EMPTY=new Result(Map.of(),Map.of(),Set.of(),Set.of(),Set.of(),false,false,Map.of(),Map.of(),Map.of(),Map.of(),Map.of(),false,false,Set.of(),Set.of(),Set.of());
     }
 
-    private static final int MAX_LOOKUPS=1600,MAX_CHANGES=512,MAX_TICKS=8192,NO_DROP=100,SLOPE=4;
-    private static final Cell UNKNOWN=Cell.of(Type.UNKNOWN),AIR=Cell.of(Type.AIR),DAM=new Cell(Type.WALL,0);
+    static final int MAX_SOURCES=16;
+    private static final int NO_DROP=100,SLOPE=4;
+    private final int maxLookups,maxChanges,maxTicks;
+    private static final Cell UNKNOWN=Cell.of(Type.UNKNOWN),AIR=Cell.of(Type.AIR),ICE=new Cell(Type.WALL,0);
     private final Map<Pos,Cell> cache=new HashMap<>();
     private final Map<Pos,Integer> changes=new LinkedHashMap<>();
     private final Set<Pos> edges=new HashSet<>(), unresolved=new HashSet<>(), bounds=new HashSet<>(), washed=new HashSet<>();
     private final Set<Pos> queued=new HashSet<>(),activeWater=new HashSet<>();
     private final ArrayDeque<Pos> queue=new ArrayDeque<>();
     private final View view;
-    private final Pos source;
+    private final List<Pos> sources;
+    private final Set<Pos> placed=new LinkedHashSet<>(),blockedSources=new LinkedHashSet<>(),unknownSources=new LinkedHashSet<>();
+    private int seedIndex;
     private final int radius,depth;
     private final boolean renew;
-    private final Set<Pos> dams;
+
     private int ticks,readsInSlice;
     private long deadline;
     private final Map<Pos,Integer> pending=new LinkedHashMap<>();
@@ -82,31 +87,42 @@ public final class WaterSpread {
     private boolean limited,renewalMatters,initialized,finished,valid;
     private Result result;
 
-    public WaterSpread(View view,Pos source,int radius,int depth,Set<Pos> dams,boolean renew) {
-        this.view=view;this.source=source;this.radius=Math.clamp(radius,1,16);this.depth=Math.clamp(depth,1,12);
-        this.dams=Set.copyOf(dams);this.renew=renew;
+    public WaterSpread(View view,List<Pos> sources,int radius,int depth,boolean renew) {
+        this.view=view;this.sources=List.copyOf(new LinkedHashSet<>(sources));
+        if(this.sources.size()>MAX_SOURCES)throw new IllegalArgumentException("Too many water placements");
+        this.radius=Math.clamp(radius,1,16);this.depth=Math.clamp(depth,1,12);this.renew=renew;
+        int n=Math.max(1,this.sources.size());maxLookups=Math.min(6400,1600*n);
+        maxChanges=Math.min(2048,512*n);maxTicks=Math.min(32768,8192*n);
     }
     public static Result predict(View view,Pos source,int radius,int depth) {
-        return predict(view,source,radius,depth,Set.of(),true);
+        return predict(view,List.of(source),radius,depth,true);
     }
-    public static Result predict(View v,Pos s,int radius,int depth,Set<Pos> dams,boolean renew) {
-        return new WaterSpread(v,s,radius,depth,dams,renew).advance(Long.MAX_VALUE);
+    public static Result predict(View view,Pos source,int radius,int depth,boolean renew) {
+        return predict(view,List.of(source),radius,depth,renew);
     }
-    private boolean inside(Pos p) {
-        return p.y<=source.y+depth && p.y>=source.y-depth && Math.abs(p.x-source.x)<=radius && Math.abs(p.z-source.z)<=radius;
+    public static Result predict(View view,List<Pos> sources,int radius,int depth,boolean renew) {
+        return new WaterSpread(view,sources,radius,depth,renew).advance(Long.MAX_VALUE);
+    }
+    private boolean inside(Pos p) {return within(p,0);}
+    private boolean within(Pos p,int halo) {
+        for(int i=0;i<sources.size();i++) {
+            Pos source=sources.get(i);
+            if(Math.abs(p.y-source.y)<=depth+halo && Math.abs(p.x-source.x)<=radius+halo && Math.abs(p.z-source.z)<=radius+halo)return true;
+        }
+        return false;
     }
     private Cell read(Pos p) {
-        if(p.y>source.y+depth+1 || p.y<source.y-depth-1 || Math.abs(p.x-source.x)>radius+1 || Math.abs(p.z-source.z)>radius+1) return UNKNOWN;
+        if(!within(p,1)) return UNKNOWN;
         Cell cell=cache.get(p);
         if(cell==null) {
-            if(cache.size()>=MAX_LOOKUPS) {if(!capturing)limited=true;return UNKNOWN;}
+            if(cache.size()>=maxLookups) {if(!capturing)limited=true;return UNKNOWN;}
             if(readsInSlice>0 && System.nanoTime()>=deadline) throw PAUSE;
             readsInSlice++; cell=view.read(p);cache.put(p,cell);
         }
         return cell;
     }
     private Cell land(Pos p) {
-        if(dams.contains(p)||frozen.contains(p)||pendingIce.contains(p))return DAM;
+        if(frozen.contains(p)||pendingIce.contains(p))return ICE;
         if(washed.contains(p)||pending.getOrDefault(p,0)>0 && read(p).type==Type.WASHABLE)return AIR;
         return read(p);
     }
@@ -119,7 +135,7 @@ public final class WaterSpread {
     }
     private void set(Pos p,int value) {
         if(water(p)==value) return;
-        if(!inside(p) || changes.size()+pending.size()>=MAX_CHANGES && !changes.containsKey(p) && !pending.containsKey(p)) {limited=true;return;}
+        if(!inside(p) || changes.size()+pending.size()>=maxChanges && !changes.containsKey(p) && !pending.containsKey(p)) {limited=true;return;}
         if(value!=0 && land(p).admitsFlow()) {
             for(Step d:SIDES) if(land(p.step(d)).type==Type.BLUE_ICE) {
                 pendingIce.add(p);value=0;break;
@@ -138,12 +154,17 @@ public final class WaterSpread {
         pending.clear();pendingIce.clear();
     }
     private void begin() {
-        var seed=land(source);
-        if(!seed.uncertain() && (seed.admitsFlow() || seed.type==Type.CONTAINER)) {
-            valid=true;
-            set(source,SOURCE);
-            for(Pos dam:dams) if(inside(dam)) for(Step d:NEIGHBOURS) schedule(dam.step(d));
-            commit();
+        // Put every accepted bucket down, in key-press order, BEFORE any fluid
+        // tick. The insertion index survives a sliced read; each placement commits
+        // atomically while the flow queue waits for all the inputs.
+        while(seedIndex<sources.size()) {
+            Pos p=sources.get(seedIndex);Cell seed=read(p);
+            if(seed.uncertain())unknownSources.add(p);
+            else if(!(seed.admitsFlow()||seed.type==Type.CONTAINER))blockedSources.add(p);
+            else {
+                set(p,SOURCE);commit();placed.add(p);valid=true;
+            }
+            seedIndex++;
         }
         initialized=true;
     }
@@ -154,7 +175,7 @@ public final class WaterSpread {
         deadline=deadlineNanos;readsInSlice=0;
         try {
             if(!initialized) begin();
-            while(!queue.isEmpty() && ticks<MAX_TICKS) {
+            while(!queue.isEmpty() && ticks<maxTicks) {
                 var p=queue.element();tick(p);
                 queue.removeFirst();queued.remove(p);commit();ticks++;
                 if(System.nanoTime()>=deadline && !queue.isEmpty()) return null;
@@ -162,7 +183,7 @@ public final class WaterSpread {
             if(!capturing) {
                 limited|=!queue.isEmpty();capturing=true;
                 if(valid) {
-                    offerVector(source);
+                    for(var source:placed)offerVector(source);
                     for(Pos p:changes.keySet()) {
                         offerVector(p); for(Step d:NEIGHBOURS) offerVector(p.step(d));
                     }
@@ -173,10 +194,10 @@ public final class WaterSpread {
                 if(System.nanoTime()>=deadline && !vectors.isEmpty()) return null;
             }
         } catch(Pause ignore) {pending.clear();pendingIce.clear();return null;}
-        finished=true;return result=valid?finish():Result.EMPTY;
+        finished=true;return result=sources.isEmpty()?Result.EMPTY:finish();
     }
     private void offerVector(Pos p) {
-        if(inside(p) && knownWater(p,false)>0 && vectorSeen.size()<MAX_CHANGES && vectorSeen.add(p)) vectors.add(p);
+        if(inside(p) && knownWater(p,false)>0 && vectorSeen.size()<maxChanges && vectorSeen.add(p)) vectors.add(p);
     }
     private void sampleVector(Pos p) {
         read(p.step(Step.UP));
@@ -289,7 +310,7 @@ public final class WaterSpread {
         return NO_DROP;
     }
     private int knownWater(Pos p,boolean before) {
-        if(!before && (dams.contains(p)||frozen.contains(p))) return 0;
+        if(!before && frozen.contains(p)) return 0;
         var c=cache.get(p);
         if(c==null || c.uncertain()) return -1;
         return before?c.water:changes.getOrDefault(p,c.water);
@@ -302,7 +323,7 @@ public final class WaterSpread {
             if(w<0) return Current.UNKNOWN;
             int gradient=0;
             if(w!=0) gradient=h-amount(w);
-            else if((before || !dams.contains(n) && !frozen.contains(n)) && (!cache.get(n).blocksCurrent || !before && washed.contains(n))) {
+            else if((before || !frozen.contains(n)) && (!cache.get(n).blocksCurrent || !before && washed.contains(n))) {
                 int lower=knownWater(n.step(Step.DOWN),before);
                 if(lower<0) return Current.UNKNOWN;
                 if(lower!=0) gradient=h-amount(lower)+8;
@@ -315,9 +336,8 @@ public final class WaterSpread {
         // Only the delta is painted. Keep surveyed neighbouring water for surface
         // heights and current traces without flooding an unchanged river with ink.
         Map<Pos,Integer> surface=new HashMap<>(),oldSurface=new HashMap<>(); Map<Pos,Current> currents=new HashMap<>(); Map<Pos,Dry> dry=new HashMap<>(); Map<Pos,Byte> openCorners=new HashMap<>();
-        Set<Pos> candidates=new LinkedHashSet<>(changes.keySet());candidates.add(source);
+        Set<Pos> candidates=new LinkedHashSet<>(changes.keySet());candidates.addAll(placed);
         for(var p:changes.keySet()) for(var d:NEIGHBOURS) candidates.add(p.step(d));
-        for(var p:dams) for(var d:NEIGHBOURS) candidates.add(p.step(d));
         Map<Pos,Wet> visible=new LinkedHashMap<>();Map<Pos,Integer> drained=new HashMap<>();
         for(var p:cache.keySet()) {
             int old=knownWater(p,true);if(old>0)oldSurface.put(p,old);
@@ -329,27 +349,28 @@ public final class WaterSpread {
             surface.put(p,code);if(inside(p))currents.put(p,current(p,false));
         }
         for(var p:candidates) {
-            if(!inside(p) || dams.contains(p) || frozen.contains(p)) continue;
+            if(!inside(p) || frozen.contains(p)) continue;
             int before=knownWater(p,true),after=knownWater(p,false);
             if(before<0 || after<0) continue;
             if(after==0) {if(before!=0) drained.put(p,before);continue;}
             var flow=currents.get(p);
             var oldFlow=before==0?Current.UNKNOWN:current(p,true);
             boolean turned=flow.known && oldFlow.known && !flow.sameHeading(oldFlow);
-            if(p.equals(source) || before!=after || turned)
+            if(placed.contains(p) || before!=after || turned)
                 visible.put(p,new Wet(after,before,washed.contains(p),flow,turned));
         }
-        // The pour cannot rise by itself. A dam can, however, block an existing
-        // descending stream and make a higher fluid tick choose a side outlet.
-        // Never call a result complete if a feeder may continue beyond our survey.
-        var edited=new HashSet<>(changes.keySet());edited.addAll(dams);edited.addAll(activeWater);
+        // Existing feeders can continue beyond a placement's survey. In that case
+        // the preview must not promise a complete result.
+        var edited=new HashSet<>(changes.keySet());edited.addAll(activeWater);
         for(var p:edited)for(Step side:NEIGHBOURS) {
             var n=p.step(side);
             if(!inside(n) && knownWater(n,false)!=0) {bounds.add(p);edges.add(p);}
         }
         Set<Pos> caution=new HashSet<>(bounds);caution.retainAll(visible.keySet());
         for(var p:visible.keySet())for(Step side:NEIGHBOURS) if(unresolved.contains(p.step(side)) && open(p,side)){caution.add(p);break;}
-        return new Result(Map.copyOf(visible),Map.copyOf(drained),Set.copyOf(frozen),Set.copyOf(washed),Set.copyOf(caution),!edges.isEmpty()||limited,limited,
-                Map.copyOf(surface),Map.copyOf(oldSurface),Map.copyOf(openCorners),Map.copyOf(dry),Map.copyOf(currents),renewalMatters,read(source).water==SOURCE);
+        return new Result(Map.copyOf(visible),Map.copyOf(drained),Set.copyOf(frozen),Set.copyOf(washed),Set.copyOf(caution),!edges.isEmpty()||limited||!unknownSources.isEmpty(),limited,
+                Map.copyOf(surface),Map.copyOf(oldSurface),Map.copyOf(openCorners),Map.copyOf(dry),Map.copyOf(currents),renewalMatters,
+                !placed.isEmpty()&&placed.stream().allMatch(p->knownWater(p,true)==SOURCE),
+                Set.copyOf(placed),Set.copyOf(blockedSources),Set.copyOf(unknownSources));
     }
 }

@@ -33,28 +33,26 @@ class StreamTest {
     }
     @Test void middleCellRenewsOnlyWithItsRuleAndSupport() {
         var before=channel(10);
-        var on=predict(before,p(2),14,4,Set.of(),true);
-        var off=predict(before,p(2),14,4,Set.of(),false);
+        var on=predict(before,p(2),14,4,true);
+        var off=predict(before,p(2),14,4,false);
         assertEquals(SOURCE,code(on,before,p(1)));
         assertEquals(7,code(off,before,p(1)));
         assertTrue(on.renewalMatters() && off.renewalMatters());
         var drops=(View)(q->q.equals(p(1).step(Step.DOWN))?Cell.of(Type.AIR):before.read(q));
         assertNotEquals(SOURCE,code(predict(drops,p(2),14,4),drops,p(1)));
     }
-    @Test void barrierCutsOffTheOldFeederWithoutTouchingTheMap() {
+    @Test void twoPlacedSourcesAndAnExistingSourceMeetInOneChannel() {
         View before=channel(16);
-        var r=predict(before,p(16),16,4,Set.of(p(2)),true);
-        for(int x=3;x<=7;x++) assertEquals(0,code(r,before,p(x)),"stranded water at "+x);
-        assertEquals(7,before.read(p(1)).water());assertEquals(6,before.read(p(2)).water());
-        assertFalse(r.wet().containsKey(p(2)));
-        assertEquals(Integer.valueOf(5),r.drained().get(p(3)));
+        var r=predict(before,List.of(p(8),p(16)),16,4,false);
+        for(int x=0;x<=16;x++)assertEquals(Math.max(8-x,Math.max(8-Math.abs(8-x),8-(16-x))),code(r,before,p(x)),"level at "+x);
+        assertEquals(7,before.read(p(1)).water());assertEquals(Set.of(p(8),p(16)),r.placed());
     }
     @Test void existingSourceIsANoOp() {
         var r=predict(channel(12),p(0),16,4);
         assertTrue(r.existingSource());assertEquals(Set.of(p(0)),r.wet().keySet());assertTrue(r.drained().isEmpty());
     }
     @Test void incrementalJobAndFullPourGiveTheSameResult() {
-        var view=channel(10);var job=new WaterSpread(view,p(10),15,4,Set.of(),true);
+        var view=channel(10);var job=new WaterSpread(view,List.of(p(10)),15,4,true);
         Result sliced=null; int n=0;while(sliced==null && n++<9000) sliced=job.advance(0);
         assertTrue(n>1 && n<9000);assertEquals(predict(view,p(10),15,4),sliced);
     }
@@ -66,7 +64,7 @@ class StreamTest {
     }
     @Test void unsurveyedFeederDoesNotBecomeADrynessClaim() {
         var ch=channel(16);
-        var r=predict(q->q.equals(new Pos(4,0,1))?Cell.of(Type.UNKNOWN):ch.read(q),p(16),16,4,Set.of(p(2)),true);
+        var r=predict(q->q.equals(new Pos(4,0,1))?Cell.of(Type.UNKNOWN):ch.read(q),List.of(p(10),p(16)),16,4,true);
         assertFalse(r.drained().containsKey(p(4)));
     }
 }

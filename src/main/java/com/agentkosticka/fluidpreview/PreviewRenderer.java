@@ -2,6 +2,7 @@ package com.agentkosticka.fluidpreview;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.gizmos.Gizmo;
 import net.minecraft.gizmos.GizmoStyle;
@@ -15,15 +16,22 @@ public final class PreviewRenderer {
     private PreviewRenderer() {}
     private record Tile(AABB bounds,Gizmo drawing) {}
     private static Result cached;
+    private static Set<Pos> cachedSaved=Set.of();
     private static List<Tile> mesh=List.of(),guideMesh=List.of();
     private static ForecastSurface.Guide cachedGuide;
     private static Result guideResult;
     private static int guideOpacity;
     private static final int NEW=0x488eea,CHANGED=0x41d6b7,PALE=0xd4f4ff,AMBER=0xf5bd69,RED=0xff7767;
-    public static boolean active() { var gui=net.minecraft.client.Minecraft.getInstance().gui;return gui.screen()==null && !gui.hud.isHidden() && FluidPreview.source!=null && (FluidPreview.building || !FluidPreview.result.wet().isEmpty() || !FluidPreview.result.frozen().isEmpty()) && FluidPreview.CONFIG.opacity>0; }
+    public static boolean active() {
+        var gui=net.minecraft.client.Minecraft.getInstance().gui;
+        return gui.screen()==null&&!gui.hud.isHidden()&&FluidPreview.CONFIG.enabled&&FluidPreview.CONFIG.opacity>0&&
+            (!FluidPreview.result.wet().isEmpty()||!FluidPreview.result.frozen().isEmpty());
+    }
     public static void draw(Frustum frustum) {
         var r=FluidPreview.result;var config=FluidPreview.CONFIG;
-        if(cached!=r) {cached=r; mesh=FluidPreview.building?List.of():mesh(r,FluidPreview.source,config);}
+        if(cached!=r||!cachedSaved.equals(FluidPreview.SAVED)) {
+            cached=r;cachedSaved=Set.copyOf(FluidPreview.SAVED);mesh=mesh(r,cachedSaved,config);
+        }
         for(var t:mesh) if(frustum.isVisible(t.bounds)) Gizmos.addGizmo(t.drawing);
         var guide=FluidPreview.guide;
         if(guide==null || !config.directions){cachedGuide=null;guideResult=null;guideMesh=List.of();}
@@ -32,10 +40,6 @@ public final class PreviewRenderer {
                 cachedGuide=guide;guideResult=r;guideOpacity=config.opacity;guideMesh=guideMesh(r,guide,guideOpacity);
             }
             for(var t:guideMesh)if(frustum.isVisible(t.bounds))Gizmos.addGizmo(t.drawing);
-        }
-        for(var p:FluidPreview.DAMS) {
-            var b=new AABB(Terrain.block(p)).deflate(.006);
-            if(frustum.isVisible(b)) Gizmos.cuboid(b,GizmoStyle.strokeAndFill(color(AMBER,config.opacity*5),1.5f,color(AMBER,config.opacity/2)));
         }
     }
     private static List<Tile> guideMesh(Result r,ForecastSurface.Guide guide,int opacity) {
@@ -64,7 +68,7 @@ public final class PreviewRenderer {
         }
         return List.copyOf(built);
     }
-    private static List<Tile> mesh(Result r,Pos source,Settings settings) {
+    private static List<Tile> mesh(Result r,Set<Pos> saved,Settings settings) {
         int a=settings.opacity*255/100;
         var tiles=new ArrayList<Tile>();
         var cautions=new java.util.ArrayList<>(r.uncertainEdges());
@@ -74,7 +78,7 @@ public final class PreviewRenderer {
         for(var p:cautions)if(marked.stream().noneMatch(n->n.y()==p.y()&&Math.abs(n.x()-p.x())+Math.abs(n.z()-p.z())<=2))marked.add(p);
         for(var entry:r.wet().entrySet()) {
             Pos p=entry.getKey();Wet w=entry.getValue();
-            boolean seed=p.equals(source),noop=seed && r.existingSource() && !w.changed(),risk=w.atRisk() && settings.washout;
+            boolean seed=r.placed().contains(p),noop=seed && w.before()==SOURCE && !w.changed(),risk=w.atRisk() && settings.washout;
             boolean uncertain=settings.boundaries && marked.contains(p);
             int fill=color(w.wasWet()?CHANGED:NEW,a),edge=color(w.wasWet()?0x91f5dd:0x9fcdff,Math.min(255,2*a));
             Vec3[] top={at(r,p,0,0,.012),at(r,p,0,1,.012),at(r,p,1,1,.012),at(r,p,1,0,.012)};
@@ -87,7 +91,13 @@ public final class PreviewRenderer {
             }
             boolean cap=!r.surface().containsKey(p.step(Step.UP));
             var lines=new ArrayList<Stroke>(); int ink=color(w.wasWet()&&!seed?0x9feeda:PALE,Math.min(255,2*a));
-            if(seed) diamond(r,p,.28,ink,2.4f,lines);
+            if(seed) {
+                int sourceInk=saved.contains(p)?color(0xffffff,Math.min(255,3*a)):ink;
+                diamond(r,p,.30,sourceInk,2.4f,lines);
+                // Inner diamond is a saved pour; the single outline belongs to
+                // the water bucket's current aim and moves with it.
+                if(saved.contains(p))diamond(r,p,.13,sourceInk,1.8f,lines);
+            }
             else if(w.code()==SOURCE && w.before()!=SOURCE) diamond(r,p,.13,edge,1.8f,lines);
             if(risk) {
                 lines.add(stroke(r,p,.23,.23,.77,.77,color(RED,Math.min(255,3*a)),2.5f));
@@ -97,13 +107,13 @@ public final class PreviewRenderer {
                 int amber=color(AMBER,Math.min(255,3*a));
                 lines.add(stroke(r,p,.1,.36,.1,.1,amber,1.8f));lines.add(stroke(r,p,.1,.1,.36,.1,amber,1.8f));
             }
-            boolean sparse=(Math.floorMod(p.x()-source.x(),2)==0 && Math.floorMod(p.z()-source.z(),2)==0) || w.wasWet();
+            boolean sparse=(Math.floorMod(p.x(),2)==0 && Math.floorMod(p.z(),2)==0) || w.wasWet();
             if(settings.directions && !seed && !risk && sparse && cap && w.current().known() && !w.current().still()) {
                 var c=w.current();double scale=.18/Math.hypot(c.x(),c.z()),dx=c.x()*scale,dz=c.z()*scale;
                 lines.add(stroke(r,p,.5-dx-.62*dz,.5-dz+.62*dx,.5+dx,.5+dz,ink,1.4f));
                 lines.add(stroke(r,p,.5-dx+.62*dz,.5-dz-.62*dx,.5+dx,.5+dz,ink,1.4f));
             }
-            if(settings.directions && w.falling() && r.surface().containsKey(p.step(Step.UP)) && Math.floorMod(p.y()-source.y(),2)==0) {
+            if(settings.directions && w.falling() && r.surface().containsKey(p.step(Step.UP)) && Math.floorMod(p.y(),2)==0) {
                 for(int i=0;i<4;i++) if(side[i]) {
                     int j=(i+1)%4;
                     var middle=floor[i].lerp(floor[j],.5).add(0,.38,0);
@@ -148,23 +158,6 @@ public final class PreviewRenderer {
             Vec3 a1=new Vec3(p.x()+.25,y,p.z()+.25),a2=a1.add(.50,0,.50),b1=a1.add(.50,0,0),b2=a1.add(0,0,.50);
             int c=color(RED,Math.min(255,3*a));
             tiles.add(new Tile(new AABB(Terrain.block(p)).inflate(.02),(g,f)->{g.addLine(a1,a2,c,2.4f);g.addLine(b1,b2,c,2.4f);}));
-        }
-        if(settings.washout)for(Pos p:FluidPreview.comparison.saved()) {
-            var b=new AABB(Terrain.block(p));
-            // The component itself is kept, so put the check just above its block, not down inside it.
-            Vec3 l=new Vec3(p.x()+.2,p.y()+.72,p.z()+.5),m=l.add(.19,0,.2),n=l.add(.61,0,-.2);
-            int c=color(0xadf1b1,Math.min(255,3*a));
-            tiles.add(new Tile(b,(g,f)->{g.addLine(l,m,c,2);g.addLine(m,n,c,2);}));
-        }
-        if(settings.washout)for(Pos p:FluidPreview.comparison.unconfirmed()) {
-            double y=p.y()+.72;
-            var a1=new Vec3(p.x()+.29,y,p.z()+.39);var a2=a1.add(.10,0,-.12);
-            var b1=a2.add(.22,0,0);var b2=b1.add(.07,0,.12);var tip=new Vec3(p.x()+.49,y,p.z()+.57);
-            var dot=tip.add(0,0,.14);int c=color(AMBER,Math.min(255,3*a));
-            tiles.add(new Tile(new AABB(Terrain.block(p)),(g,f)->{
-                g.addLine(a1,a2,c,2);g.addLine(a2,b1,c,2);g.addLine(b1,b2,c,2);
-                g.addLine(b2,tip,c,2);g.addPoint(dot,c,3);
-            }));
         }
         for(var e:r.drained().entrySet()) {
             var p=e.getKey();double y=p.y()+amount(e.getValue())/9d+.025;

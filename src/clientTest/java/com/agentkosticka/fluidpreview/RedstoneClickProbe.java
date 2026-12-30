@@ -41,7 +41,7 @@ final class RedstoneClickProbe {
             });next();return false;
         }
         if(base==null)return false;
-        if(++wait>150)throw new AssertionError("Right-click fixture "+index+" stage "+stage+" at "+base+", preview "+FluidPreview.source);
+        if(++wait>150)throw new AssertionError("Right-click fixture "+index+" stage "+stage+" at "+base+", preview "+FluidPreview.hover);
         var state=mc.level.getBlockState(base);
         double h=index<2?.11:.36;
         mc.player.lookAt(EntityAnchorArgument.Anchor.EYES,Vec3.atBottomCenterOf(base).add(0,h,0));
@@ -49,7 +49,7 @@ final class RedstoneClickProbe {
         switch(stage) {
             case 1->{
                 if(wait<12 || !state.is(block) || mc.player.isShiftKeyDown())return false;
-                if(FluidPreview.source!=null)throw new AssertionError("Normal "+block+" interaction displayed a pour");
+                if(FluidPreview.hover!=null)throw new AssertionError("Normal "+block+" interaction displayed a pour");
                 initial=property(state);((UseInvoker)mc).fluidProbe$rightClick();next();
             }
             case 2->{
@@ -58,7 +58,7 @@ final class RedstoneClickProbe {
                 mc.options.keyShift.setDown(true);next();
             }
             case 3->{
-                if(wait<5||!mc.player.isShiftKeyDown()||!Terrain.pos(base.above()).equals(FluidPreview.source))return false;
+                if(wait<5||!mc.player.isShiftKeyDown()||!Terrain.pos(base.above()).equals(FluidPreview.hover))return false;
                 ((UseInvoker)mc).fluidProbe$rightClick();next();
             }
             case 4->{

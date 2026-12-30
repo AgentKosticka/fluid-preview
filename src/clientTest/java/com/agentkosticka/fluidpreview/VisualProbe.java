@@ -26,7 +26,7 @@ final class VisualProbe {
         var s=mc.getSingleplayerServer();var id=mc.player.getUUID();
         if(stage==0) {
             pin=FluidPreview.keys().get(0).getDefaultKey();
-            FluidPreview.keys().get(0).setKey(pin);FluidPreview.keys().get(1).setKey(com.mojang.blaze3d.platform.InputConstants.UNKNOWN);net.minecraft.client.KeyMapping.resetMapping();
+            FluidPreview.keys().get(0).setKey(pin);FluidPreview.keys().get(1).setKey(FluidPreview.keys().get(1).getDefaultKey());net.minecraft.client.KeyMapping.resetMapping();
             s.execute(()->{
                 var sp=s.getPlayerList().getPlayer(id);var w=sp.level();// The parity rooms occupy several stories. Keep the visual gutter in its own open sky.
                 var o=new BlockPos(sp.blockPosition().getX(),160,sp.blockPosition().getZ());
@@ -38,7 +38,7 @@ final class VisualProbe {
                 }
                 w.setBlockAndUpdate(o.offset(-5,0,0),Blocks.WATER.defaultBlockState());
                 w.setBlockAndUpdate(o.offset(4,0,-1),Blocks.REDSTONE_WIRE.defaultBlockState());
-                // Stand just outside the gutter to pin the pour.
+                // Stand just outside the gutter to save the pour.
                 w.setBlockAndUpdate(o.offset(3,1,2),Blocks.SMOOTH_STONE.defaultBlockState());
                 // The unobstructed overview uses vanilla creative flight; a support block would hide the pour.
                 sp.teleportTo(o.getX()+3.5,o.getY()+2,o.getZ()+2.45);
@@ -48,7 +48,7 @@ final class VisualProbe {
         }
         if(base==null)return false;
         if(++wait>260)throw new AssertionError("Water gutter interaction failed at stage "+stage+
-                    ", target="+FluidPreview.source+" wanted="+base.east(3)+", cells="+FluidPreview.result.wet().size()+", inspected="+FluidPreview.guide);
+                    ", target="+FluidPreview.hover+" wanted="+base.east(3)+", cells="+FluidPreview.result.wet().size()+", inspected="+FluidPreview.guide);
         var target=base.east(3);var wanted=Terrain.pos(target);
         var aim=stage<=2?Vec3.atBottomCenterOf(target).add(0,-.015,0):Vec3.atCenterOf(base.offset(1,0,0));
         if(stage==3 && wait>15 && !FluidPreview.result.wet().isEmpty()) {
@@ -70,7 +70,7 @@ final class VisualProbe {
         mc.player.lookAt(EntityAnchorArgument.Anchor.EYES,aim);
         switch(stage) {
             case 1-> {
-                if(wait<145 || !wanted.equals(FluidPreview.source)) return false;
+                if(wait<145 || !wanted.equals(FluidPreview.hover)) return false;
                 var r=FluidPreview.result;
                 if(r.wet().values().stream().noneMatch(Wet::wasWet) || r.wet().values().stream().noneMatch(w->!w.wasWet()) ||
                      r.wet().values().stream().noneMatch(Wet::atRisk))return false;
@@ -79,9 +79,9 @@ final class VisualProbe {
                 net.minecraft.client.KeyMapping.click(pin);advance();
             }
             case 2-> {
-                if(!wanted.equals(FluidPreview.pinned)||wait<5)return false;
+                if(!FluidPreview.SAVED.contains(wanted)||wait<5)return false;
                 s.execute(()->{
-                    var sp=s.getPlayerList().getPlayer(id);sp.getAbilities().flying=true;sp.onUpdateAbilities();
+                    var sp=s.getPlayerList().getPlayer(id);sp.getAbilities().flying=true;sp.onUpdateAbilities();sp.setItemInHand(InteractionHand.MAIN_HAND,ItemStack.EMPTY);sp.inventoryMenu.broadcastChanges();
                     sp.teleportTo(base.getX()+1.6,base.getY()+5,base.getZ()+.6);
                 });advance();
             }
@@ -94,8 +94,12 @@ final class VisualProbe {
             }
             case 4->{
                 if(wait<5||!mc.player.getMainHandItem().is(Items.STICK))return false;
-                if(FluidPreview.pinned!=null || PreviewRenderer.active() || FluidPreview.guide!=null)
-                    throw new AssertionError("Switching away did not dismiss the plan");
+                if(!FluidPreview.SAVED.contains(wanted)||!PreviewRenderer.active())throw new AssertionError("Switching tools erased the saved plan");
+                net.minecraft.client.KeyMapping.click(FluidPreview.keys().get(1).getDefaultKey());advance();
+            }
+            case 5->{
+                if(wait<4)return false;
+                if(!FluidPreview.SAVED.isEmpty()||PreviewRenderer.active())throw new AssertionError("Clear left the saved preview visible");
                 return true;
             }
         }

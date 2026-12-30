@@ -27,11 +27,11 @@ import static com.agentkosticka.fluidpreview.WaterSpread.*;
 final class MergeProbe {
     private static final String[] NAMES={"two ends of a farm gutter","one-block source gap","crossing streams",
         "side inlet above a drop","existing waterlogged slab","waterlogged feeder below the pour","replacing an existing source",
-        "blocking the old feeder","split around a corner","torch on a dry bank","two-height basin","dropping past the inlet",
-        "freezing beside blue ice","flow over a blue-ice floor","opposed half-faces","open fork and redstone","dam diverts the fork","dam at the foot of a waterfall","elevated wire beside a dammed waterfall"};
+        "opposed hypothetical inlets","split around a corner","torch on a dry bank","two-height basin","dropping past the inlet",
+        "freezing beside blue ice","flow over a blue-ice floor","opposed half-faces","open fork and redstone","two proposed fork inlets","two elevated inlets","waterlogged source below a waterfall"};
     private static final int COUNT=72;
     private static String name(int i){return i<NAMES.length?NAMES[i]:"wet terrain seed "+(i-NAMES.length);}
-    private record Scene(BlockPos base,int id,BlockPos pour,Set<Pos> dams,Map<Pos,Integer> before,Result prediction) {}
+    private record Scene(BlockPos base,int id,List<Pos> pours,Map<Pos,Integer> before,Set<Pos> fragile,Result prediction) {}
     private final List<Scene> scenes=new ArrayList<>();
     private boolean running;
     private volatile String report;private volatile Throwable failure;
@@ -63,21 +63,21 @@ final class MergeProbe {
                     report="initialized "+scenes.size()+" rooms; source conversion="+renew;
                 } else if(stage%3==1) {
                     for(int i=0;i<scenes.size();i++) {
-                        var scene=scenes.get(i);var initial=snapshot(w,scene.base);var target=scene.pour;
+                        var scene=scenes.get(i);var initial=snapshot(w,scene.base);
                         var expected=predict(n->{var b=Terrain.block(n);return Terrain.classify(w,b,w.getBlockState(b));},
-                            Terrain.pos(target),16,5,scene.dams,renew);
-                        if(i==16) {
-                            var unobstructed=predict(n->{var b=Terrain.block(n);return Terrain.classify(w,b,w.getBlockState(b));},
-                                Terrain.pos(target),16,5,Set.of(),renew);
-                            var comparison=BarrierComparison.between(unobstructed,expected,scene.dams);
-                            if(comparison.partial()||!comparison.saved().contains(Terrain.pos(scene.base.east(2)))||comparison.diverted()<1)
-                                throw new AssertionError("Full-view fork should confidently spare the wire and redirect water: "+comparison);
+                            scene.pours,16,5,renew);
+                        if(expected.limited())throw new AssertionError("Test room exceeds forecast budget: "+name(i));
+                        if(!expected.placed().containsAll(scene.pours))throw new AssertionError("Fixture target blocked: "+name(i)+" "+expected.blockedSources());
+                        var fragile=new java.util.HashSet<Pos>();
+                        for(Pos p:initial.keySet()) {
+                            var at=Terrain.block(p);if(Terrain.classify(w,at,w.getBlockState(at)).type()==Type.WASHABLE)fragile.add(p);
                         }
-                        if(expected.limited()) throw new AssertionError("Test room exceeds forecast budget: "+name(i));
-                        scenes.set(i,new Scene(scene.base,i,target,scene.dams,initial,expected));
-                        for(Pos p:scene.dams) w.setBlockAndUpdate(Terrain.block(p),Blocks.STONE.defaultBlockState());
-                        var hit=new BlockHitResult(Vec3.atBottomCenterOf(target),Direction.UP,target.below(),false);
-                        if(!((BucketItem)Items.WATER_BUCKET).emptyContents(sp,w,target,hit)) throw new AssertionError("Native bucket refused "+name(i));
+                        scenes.set(i,new Scene(scene.base,i,scene.pours,initial,Set.copyOf(fragile),expected));
+                        // All bucket placements happen in the same actual server tick.
+                        for(var p:scene.pours) {
+                            var target=Terrain.block(p);var hit=new BlockHitResult(Vec3.atBottomCenterOf(target),Direction.UP,target.below(),false);
+                            if(!((BucketItem)Items.WATER_BUCKET).emptyContents(sp,w,target,hit))throw new AssertionError("Native bucket refused "+name(i));
+                        }
                     }
                     report="snapshot and pour; source conversion="+renew;
                 } else {
@@ -87,7 +87,7 @@ final class MergeProbe {
                         for(var e:actual.entrySet()) {
                             Pos p=e.getKey();int nativeCode=e.getValue();
                             var wet=forecast.wet().get(p);
-                            int pred=scene.dams.contains(p)||forecast.drained().containsKey(p)?0:wet!=null?wet.code():scene.before.getOrDefault(p,0);
+                            int pred=forecast.drained().containsKey(p)?0:wet!=null?wet.code():scene.before.getOrDefault(p,0);
                             cells++;if(pred!=scene.before.getOrDefault(p,0))editCells++;
                             if(pred!=nativeCode) {if(errors.size()<32)errors.add(name(scene.id)+" "+rel(scene.base,p)+": level "+pred+" != "+nativeCode);continue;}
                             var flow=forecast.currents().get(p);
@@ -99,20 +99,13 @@ final class MergeProbe {
                         }
                         for(Pos ice:forecast.frozen())
                             if(!w.getBlockState(Terrain.block(ice)).is(Blocks.BRITTLE_ICE))errors.add("Predicted brittle ice missing: "+name(scene.id));
-                        if(scene.id==12 && (!forecast.frozen().contains(Terrain.pos(scene.pour))
-                             || !forecast.washouts().contains(Terrain.pos(scene.pour)) || !w.getBlockState(scene.pour).is(Blocks.BRITTLE_ICE)))
+                        if(scene.id==12 && (!forecast.frozen().contains(scene.pours.getFirst())
+                             || !forecast.washouts().contains(scene.pours.getFirst()) || !w.getBlockState(Terrain.block(scene.pours.getFirst())).is(Blocks.BRITTLE_ICE)))
                            errors.add("The directly washed-out wire was missed under the new brittle ice");
                         if(scene.id==13 && !forecast.frozen().isEmpty())errors.add("Blue ice below the gutter should not freeze it");
-                        if(scene.id==17 || scene.id==18) {
-                            var shelf=Terrain.pos(scene.base.west().above());
-                            var now=forecast.wet().get(shelf);
-                            if(now==null || now.amount()!=7 || fluid(w,Terrain.block(shelf))!=7)errors.add("Missed the upstream spill above the bucket");
-                            if(scene.id==18 && (!forecast.washouts().contains(shelf)||w.getBlockState(Terrain.block(shelf)).is(Blocks.REDSTONE_WIRE)))
-                                errors.add("Missed the wire washed away on the upper shelf");
-                        }
-                        if(scene.id==15 || scene.id==16) {
-                            boolean actualWire=w.getBlockState(scene.base.east(2)).is(Blocks.REDSTONE_WIRE);
-                            if(actualWire!=(scene.id==16))errors.add("Native fork did not "+(scene.id==16?"save":"wash out")+" the wire");
+                        for(Pos p:scene.fragile) {
+                            var b=Terrain.block(p);boolean lost=Terrain.classify(w,b,w.getBlockState(b)).type()!=Type.WASHABLE;
+                            if(lost!=forecast.washouts().contains(p))errors.add("Washout mismatch: "+name(scene.id)+" "+rel(scene.base,p));
                         }
                         if(scene.id==6 && (!forecast.existingSource() || forecast.wet().size()!=1))errors.add("Existing source repainted");
                         if(scene.id==9 && forecast.wet().values().stream().noneMatch(Wet::atRisk))errors.add("Bank torch missing washout");
@@ -138,7 +131,7 @@ final class MergeProbe {
             if((id==0||id==1||id==7)&&y==0&&z!=0)wall=true;
             var b=o.offset(x,y,z);w.setBlock(b,(wall?Blocks.STONE:Blocks.AIR).defaultBlockState(),2);
         }
-        BlockPos first=o.west(5),target=o.east(4);Set<Pos> dams=Set.of();
+        BlockPos first=o.west(5),target=o.east(4);var additional=new ArrayList<Pos>();
         switch(id) {
             case 1->target=o.west(3);
             case 2->{first=o.north(3);target=o.west(4);}
@@ -148,7 +141,7 @@ final class MergeProbe {
             case 5->{first=o.below();w.setBlockAndUpdate(first,Blocks.STONE_SLAB.defaultBlockState().setValue(SlabBlock.TYPE,SlabType.BOTTOM)
                         .setValue(SlabBlock.WATERLOGGED,true));target=o;}
             case 6->target=first;
-            case 7->{dams=Set.of(Terrain.pos(o.west(3)));target=o.east(5);}
+            case 7->{additional.add(Terrain.pos(o.west(1)));target=o.east(5);}
             case 8->{for(int z=-3;z<=2;z++)w.setBlockAndUpdate(o.offset(0,0,z),Blocks.STONE.defaultBlockState());target=o.south(3);}
             case 9->{first=o.west(5);target=o.east(5);w.setBlockAndUpdate(o.offset(4,0,2),Blocks.REDSTONE_WIRE.defaultBlockState());}
             case 10->{for(int x=1;x<=5;x++)for(int z=-4;z<=4;z++)for(int y=-2;y<0;y++)w.setBlockAndUpdate(o.offset(x,y,z),Blocks.AIR.defaultBlockState());target=o.south(2);}
@@ -159,7 +152,7 @@ final class MergeProbe {
             for(int x:new int[]{3,-4})w.setBlockAndUpdate(o.offset(x,-1,0),Blocks.AIR.defaultBlockState());
             w.setBlockAndUpdate(o.east(2),Blocks.REDSTONE_WIRE.defaultBlockState());
             first=o.offset(5,0,3);target=o;
-            if(id==16)dams=Set.of(Terrain.pos(o.east()));
+            if(id==16)additional.add(Terrain.pos(o.west(2)));
         }
         if(id==17||id==18) {
             for(int x=-5;x<=5;x++)for(int y=0;y<=4;y++)for(int z:new int[]{-1,1})
@@ -169,7 +162,10 @@ final class MergeProbe {
                 for(int x:new int[]{-1,1})w.setBlockAndUpdate(o.offset(x,0,0),Blocks.SMOOTH_STONE.defaultBlockState());
                 w.setBlockAndUpdate(o.west().above(),Blocks.REDSTONE_WIRE.defaultBlockState());
             }
-            first=o.above(3);target=o.east(4);dams=Set.of(Terrain.pos(o));
+            first=o.above(3);target=o.east(4);
+            var third=o.west(3).above(2);
+            w.setBlockAndUpdate(third.below(),Blocks.SMOOTH_STONE.defaultBlockState());w.setBlockAndUpdate(third,Blocks.AIR.defaultBlockState());
+            additional.add(Terrain.pos(third));
         }
         if(id>=NAMES.length) {
             var random=new Random(0x64ed1c33L+(id-NAMES.length)*113L);
@@ -196,7 +192,19 @@ final class MergeProbe {
                         .setValue(SlabBlock.WATERLOGGED,true));
             w.setBlockAndUpdate(o,Blocks.STONE_SLAB.defaultBlockState().setValue(SlabBlock.TYPE,SlabType.BOTTOM));
         }
+        if(id>=NAMES.length) {
+            var another=o.north(3);
+            // Deliberately include 2 and 3 buckets on varied real terrain.
+            w.setBlockAndUpdate(another,Blocks.AIR.defaultBlockState());additional.add(Terrain.pos(another));
+            if(id%4==0){var third=o.south(2);w.setBlockAndUpdate(third,Blocks.AIR.defaultBlockState());additional.add(Terrain.pos(third));}
+        }
+        if(id==2||id==10) {var another=o.east(2).north();w.setBlockAndUpdate(another,Blocks.AIR.defaultBlockState());additional.add(Terrain.pos(another));}
+        if(id==4) {
+            var slab=o.south(3);w.setBlockAndUpdate(slab,Blocks.STONE_SLAB.defaultBlockState().setValue(SlabBlock.TYPE,SlabType.BOTTOM));
+            additional.add(Terrain.pos(slab));
+        }
         if(id!=4&&id!=5&&id!=14)w.setBlockAndUpdate(first,Blocks.WATER.defaultBlockState());
-        return new Scene(o,id,target,dams,Map.of(),Result.EMPTY);
+        var pours=new ArrayList<Pos>();pours.add(Terrain.pos(target));pours.addAll(additional);
+        return new Scene(o,id,List.copyOf(pours),Map.of(),Set.of(),Result.EMPTY);
     }
 }

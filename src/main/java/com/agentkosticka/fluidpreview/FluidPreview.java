@@ -35,137 +35,102 @@ import net.minecraft.world.phys.Vec3;
 public final class FluidPreview implements ClientModInitializer {
     static final Path FILE=FabricLoader.getInstance().getConfigDir().resolve("fluid-preview.json");
     static final Settings CONFIG=Settings.load(FILE);
-    static final Set<WaterSpread.Pos> DAMS=new LinkedHashSet<>();
+    static final Set<WaterSpread.Pos> SAVED=new LinkedHashSet<>();
     static WaterSpread.Result result=WaterSpread.Result.EMPTY;
-    static WaterSpread.Pos source, pinned;
-    static boolean building,realTerrain;
-    private static final Set<WaterSpread.Pos> observedBuilt=new java.util.HashSet<>();
+    static WaterSpread.Pos hover;
+    static List<WaterSpread.Pos> requested=List.of();
     static ForecastSurface.Guide guide;
+    static boolean pending;
     private static WaterSpread.Result inspectedResult;
     private static WaterSpread.Pos inspectedCell;
-    private static KeyMapping pin, dam;
+    private static KeyMapping add,clear;
     private static ClientLevel lastLevel;
     private static int refresh;
-    private static boolean hadBucket,visibleThisHold,learnedPin,learnedBarrier,learnedTrace;
-    private static long showKeysUntil;
-    private static WaterSpread survey,withoutBarriers;
-    private static WaterSpread.Result completedPlan;
-    static BarrierComparison comparison=BarrierComparison.NONE;
+    private static WaterSpread survey;
     static final long SURVEY_SLICE_NS=2_000_000L;
 
     public void onInitializeClient() {
         var group=KeyMapping.Category.register(Identifier.fromNamespaceAndPath("fluid-preview","main"));
-        pin=key("pin",InputConstants.KEY_K,group); dam=key("dam",InputConstants.UNKNOWN.getValue(),group);
+        add=key("add",InputConstants.KEY_K,group);clear=key("clear",InputConstants.KEY_U,group);
         ForecastHud.register();
         ClientTickEvents.END_CLIENT_TICK.register(FluidPreview::tick);
     }
     private static KeyMapping key(String id,int defaultKey,KeyMapping.Category group) {
         return KeyMappingHelper.registerKeyMapping(new KeyMapping("key.fluid-preview."+id,defaultKey,group));
     }
-    static List<KeyMapping> keys() { return List.of(pin,dam); }
-    static void invalidate() { observedBuilt.clear(); refresh=0; survey=null; withoutBarriers=null; completedPlan=null; comparison=BarrierComparison.NONE; guide=null; inspectedResult=null; inspectedCell=null; }
-    static void clear() {
-        building=false;realTerrain=false; pinned=null; source=null; DAMS.clear(); result=WaterSpread.Result.EMPTY; invalidate();
+    static List<KeyMapping> keys() { return List.of(add,clear); }
+    static void invalidate() {
+        refresh=0;survey=null;pending=false;guide=null;inspectedResult=null;inspectedCell=null;result=WaterSpread.Result.EMPTY;
+    }
+    static void reset() {
+        SAVED.clear();hover=null;requested=List.of();invalidate();
     }
     private static boolean pressed(KeyMapping key) {
-        boolean any=false; while (key.consumeClick()) any=true; return any;
+        boolean any=false;while(key.consumeClick())any=true;return any;
     }
     private static void tick(Minecraft mc) {
-        boolean pinClick=pressed(pin), damClick=pressed(dam);
-        if (lastLevel!=mc.level) { clear(); hadBucket=false; lastLevel=mc.level; }
-        if (mc.level==null || mc.player==null || mc.player.isSpectator() || !CONFIG.enabled) {
-            clear(); hadBucket=false; return;
+        boolean addClick=pressed(add),clearClick=pressed(clear);
+        if(lastLevel!=mc.level) {reset();lastLevel=mc.level;}
+        if(mc.level==null||mc.player==null){reset();return;}
+        boolean cleared=false;
+        if(clearClick&&mc.gui.screen()==null) {
+            if(conflicts(mc,clear))say(mc,"key_conflict");
+            else {SAVED.clear();invalidate();cleared=true;}
         }
-        if (pinned!=null && mc.player.getEyePosition().distanceToSqr(Vec3.atCenterOf(Terrain.block(pinned)))>24*24) clear();
-        if(bucket(mc).isEmpty()) {
-            var main=mc.player.getMainHandItem();
-            boolean blocks=main.getItem() instanceof net.minecraft.world.item.BlockItem
-                || main.isEmpty() && mc.player.getOffhandItem().getItem() instanceof net.minecraft.world.item.BlockItem;
-            // Survival empties the selected slot when the last block is placed.
-            // Keep an existing blueprint long enough to switch back to the bucket.
-            boolean spentStack=building && main.isEmpty();
-            if(pinned==null||DAMS.isEmpty()||!blocks&&!spentStack) { clear();hadBucket=false;return; }
-            if(!building) {building=true;source=pinned;result=WaterSpread.Result.EMPTY;invalidate();}
-            if(pinClick && !mc.player.isShiftKeyDown() && mc.gui.screen()==null && !mc.gui.hud.isHidden()) {
-                if(conflicts(mc,pin))say(mc,"key_conflict");else {clear();say(mc,"unpin");}
-            }
-            return;
+        if(mc.player.isSpectator()||!CONFIG.enabled) {hover=null;requested=List.of();invalidate();return;}
+        if(mc.gui.screen()!=null||mc.gui.hud.isHidden()||CONFIG.opacity==0) {
+            hover=null;requested=List.of();invalidate();return;
         }
-        if(building){building=false;result=WaterSpread.Result.EMPTY;invalidate();}
-        if(!hadBucket) {visibleThisHold=false;hadBucket=true;}
-        if (mc.gui.screen()!=null || mc.gui.hud.isHidden() || CONFIG.opacity==0) { result=WaterSpread.Result.EMPTY; invalidate(); return; }
         var pick=mc.player.pick(mc.player.blockInteractionRange(),1,false);
-        var hit=pick instanceof BlockHitResult b && b.getType()==HitResult.Type.BLOCK && !b.isWorldBorderHit()?b:null;
+        var hit=pick instanceof BlockHitResult b&&b.getType()==HitResult.Type.BLOCK&&!b.isWorldBorderHit()?b:null;
         if(hit!=null) {
             var eye=mc.player.getEyePosition();var end=hit.getLocation();
             if(!Sightline.loaded(eye.x,eye.z,end.x,end.z,(x,z)->mc.level.hasChunkAt(x<<4,z<<4)))hit=null;
         }
         var target=target(mc,hit);
-        if(pinClick && conflicts(mc,pin)){say(mc,"key_conflict");pinClick=false;}
-        if(damClick && conflicts(mc,dam)){say(mc,"key_conflict");damClick=false;}
-        if(pinClick && pinned!=null && mc.player.isShiftKeyDown()) {pinClick=false;damClick=true;}
-        if(pinClick || damClick)showKeysUntil=mc.level.getGameTime()+100;
-        if (pinClick) {
-            if (pinned!=null) { clear(); say(mc,"unpin"); }
-            else if (target!=null) { pinned=target; learnedPin=true; invalidate(); say(mc,"pin"); }
+        if(target!=null && mc.level.environmentAttributes().getValue(EnvironmentAttributes.WATER_EVAPORATES,Terrain.block(target)))target=null;
+        if(addClick&&!cleared) {
+            if(conflicts(mc,add))say(mc,"key_conflict");
+            else if(target==null)say(mc,"no_target");
+            else if(SAVED.contains(target))say(mc,"duplicate");
+            else if(SAVED.size()>=WaterSpread.MAX_SOURCES)say(mc,"limit");
+            else if(!new Terrain(mc.level,mc.player).read(target).uncertain()) {
+                SAVED.add(target);invalidate();if(!CONFIG.summary)say(mc,"added");
+            }else say(mc,"no_target");
         }
-        if (damClick && pinned!=null && hit!=null) {
-            var p=Terrain.pos(hit.getBlockPos().relative(hit.getDirection()));
-            if (!p.equals(pinned) && Math.abs(p.x()-pinned.x())<=CONFIG.radius &&
-                    Math.abs(p.z()-pinned.z())<=CONFIG.radius && Math.abs(p.y()-pinned.y())<=CONFIG.depth) {
-                if (DAMS.remove(p)) { learnedBarrier=true; result=WaterSpread.Result.EMPTY; invalidate(); }
-                else if (DAMS.size()<16 && Terrain.classify(mc.level,Terrain.block(p),mc.level.getBlockState(Terrain.block(p))).admitsFlow()) {
-                    DAMS.add(p);realTerrain=false; learnedBarrier=true; result=WaterSpread.Result.EMPTY; invalidate();
-                } else if (DAMS.size()>=16) say(mc,"dam_limit");
-            }
-        }
-        var next=pinned!=null?pinned:target;
-        if (next==null) { result=WaterSpread.Result.EMPTY; source=null; invalidate(); return; }
-        if (!next.equals(source)) { source=next; result=WaterSpread.Result.EMPTY; invalidate(); }
-        if (survey==null) {
-            if (--refresh>0) { inspect(mc); return; }
-            if (mc.level.environmentAttributes().getValue(EnvironmentAttributes.WATER_EVAPORATES,Terrain.block(next))) {
-                result=WaterSpread.Result.EMPTY; refresh=10; return;
-            }
+        // A saved plan persists while building, exploring, or holding an empty
+        // bucket. The provisional pour is included only with a valid held bucket.
+        hover=target==null||SAVED.contains(target)||SAVED.size()>=WaterSpread.MAX_SOURCES?null:target;
+        var next=new java.util.ArrayList<>(SAVED);if(hover!=null)next.add(hover);
+        var proposed=List.copyOf(next);
+        if(!proposed.equals(requested)) {requested=proposed;invalidate();}
+        if(requested.isEmpty())return;
+        if(survey==null) {
+            if(--refresh>0){inspect(mc);return;}
             var terrain=new Terrain(mc.level,mc.player);
-            WaterSpread.View view=terrain;
-            if(!DAMS.isEmpty()) {
-                var sampled=new java.util.HashMap<WaterSpread.Pos,WaterSpread.Cell>();
-                view=p->{var cell=sampled.get(p);if(cell!=null)return cell;
-                    if(sampled.size()>=1600)return WaterSpread.Cell.of(WaterSpread.Type.UNKNOWN);
-                    cell=terrain.read(p);sampled.put(p,cell);
-                    if(DAMS.contains(p) && fullBarrier(cell))observedBuilt.add(p);
-                    return cell;};
-                withoutBarriers=new WaterSpread(view,next,CONFIG.radius,CONFIG.depth,Set.of(),CONFIG.renewable);
-            }
-            survey=new WaterSpread(view,next,CONFIG.radius,CONFIG.depth,DAMS,CONFIG.renewable);
+            // The input list remains intact. Unknown/unloaded portions, including
+            // distant saved sources, are explicitly reported rather than travelled
+            // to, filled with fake air, or quietly deleted.
+            var eye=mc.player.getEyePosition();
+            survey=new WaterSpread(p->{
+                if(eye.distanceToSqr(Vec3.atCenterOf(Terrain.block(p)))>32*32)
+                    return WaterSpread.Cell.of(WaterSpread.Type.UNKNOWN);
+                var cell=terrain.read(p);
+                if(!cell.uncertain()&&proposed.contains(p)&&mc.level.environmentAttributes().getValue(EnvironmentAttributes.WATER_EVAPORATES,Terrain.block(p)))
+                    return WaterSpread.Cell.of(WaterSpread.Type.UNKNOWN);
+                return cell;
+            },requested,CONFIG.radius,CONFIG.depth,CONFIG.renewable);
+            pending=true;
         }
-        long deadline=System.nanoTime()+SURVEY_SLICE_NS;
-        if(completedPlan==null)completedPlan=survey.advance(deadline);
-        if(completedPlan!=null) {
-            var alternative=withoutBarriers==null?null:withoutBarriers.advance(deadline);
-            if(withoutBarriers==null || alternative!=null) {
-                if(!observedBuilt.isEmpty() && DAMS.removeAll(observedBuilt)) {
-                    // Once the real wall is visible, don't keep simulating an imaginary one
-                    // in its place. A slab, fence or unseen cell is still a test barrier.
-                    realTerrain=DAMS.isEmpty();result=WaterSpread.Result.EMPTY;invalidate();return;
-                }
-                var compare=alternative==null?BarrierComparison.NONE:BarrierComparison.between(alternative,completedPlan,DAMS);
-                if(!completedPlan.equals(result)||!compare.equals(comparison))result=completedPlan;
-                comparison=compare;completedPlan=null;survey=null;withoutBarriers=null;refresh=10;
-                if(!visibleThisHold && (!result.wet().isEmpty()||!result.frozen().isEmpty())) {
-                    visibleThisHold=true;showKeysUntil=mc.level.getGameTime()+120;
-                }
-            }
+        var done=survey.advance(System.nanoTime()+SURVEY_SLICE_NS);
+        if(done!=null) {
+            if(!done.equals(result))result=done;
+            survey=null;pending=false;refresh=10;
         }
         inspect(mc);
     }
-    static boolean fullBarrier(WaterSpread.Cell cell) {
-        return cell.faces()==0 && cell.water()==0 &&
-                (cell.type()==WaterSpread.Type.WALL || cell.type()==WaterSpread.Type.BLUE_ICE);
-    }
     private static void inspect(Minecraft mc) {
-        if (pinned==null || !CONFIG.directions || result.wet().isEmpty()) {
+        if (SAVED.isEmpty() || !CONFIG.directions || result.wet().isEmpty()) {
             guide=null; inspectedCell=null; inspectedResult=null; return;
         }
         var player=mc.player;var eye=player.getEyePosition();var v=player.getViewVector(1);
@@ -175,7 +140,6 @@ public final class FluidPreview implements ClientModInitializer {
         if(cell!=null && !Sightline.loaded(eye.x,eye.z,cell.x()+.5,cell.z()+.5,(x,z)->mc.level.hasChunkAt(x<<4,z<<4)))cell=null;
         if(inspectedResult!=result || !java.util.Objects.equals(cell,inspectedCell)) {
             inspectedResult=result;inspectedCell=cell;guide=cell==null?null:ForecastSurface.trace(result,cell);
-            if(guide!=null && !cell.equals(pinned) && guide.points().size()>1) learnedTrace=true;
         }
     }
     private static ItemStack bucket(Minecraft mc) {
@@ -222,22 +186,19 @@ public final class FluidPreview implements ClientModInitializer {
                 ? Terrain.pos(adjacent):null;
     }
     private static boolean conflicts(Minecraft mc,KeyMapping binding) {
-        for(var other:mc.options.keyMappings)if(other!=binding && binding.same(other))return true;
+        for(var other:mc.options.keyMappings)if(other!=binding&&binding.same(other))return true;
         return false;
     }
-    static Component keyHint(Minecraft mc) {
-        if(!CONFIG.hints || mc.level==null)return null;
-        if((pinned==null?learnedPin:learnedBarrier) && mc.level.getGameTime()>showKeysUntil)return null;
-        if(pin.isUnbound() || conflicts(mc,pin))return Component.translatable("fluid-preview.hud.bind_pin");
-        if(pinned==null)return Component.translatable("fluid-preview.hud.pin_key",pin.getTranslatedKeyMessage());
-        if(!dam.isUnbound() && !conflicts(mc,dam))return Component.translatable("fluid-preview.hud.dam_key",dam.getTranslatedKeyMessage());
-        return Component.translatable("fluid-preview.hud.shift_dam",mc.options.keyShift.getTranslatedKeyMessage(),pin.getTranslatedKeyMessage());
-    }
-    static boolean suggestTrace() {
-        return CONFIG.hints && CONFIG.directions && pinned!=null && guide==null && !learnedTrace;
+    static List<Component> keyHints(Minecraft mc) {
+        if(!CONFIG.hints)return List.of();
+        var hints=new java.util.ArrayList<Component>();
+        if(add.isUnbound()||conflicts(mc,add))hints.add(Component.translatable("fluid-preview.hud.bind_add"));
+        else if(hover!=null&&SAVED.size()<WaterSpread.MAX_SOURCES)hints.add(Component.translatable("fluid-preview.hud.add_key",add.getTranslatedKeyMessage()));
+        if(clear.isUnbound()||conflicts(mc,clear))hints.add(Component.translatable("fluid-preview.hud.bind_clear"));
+        else if(!SAVED.isEmpty())hints.add(Component.translatable("fluid-preview.hud.clear_key",clear.getTranslatedKeyMessage()));
+        return hints;
     }
     private static void say(Minecraft mc,String key) {
-        if(CONFIG.summary && (key.equals("pin")||key.equals("unpin")))return;
         mc.gui.hud.setOverlayMessage(Component.translatable("fluid-preview.notice."+key),false);
     }
 }

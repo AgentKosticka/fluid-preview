@@ -13,12 +13,34 @@ public final class Menu implements ModMenuApi {
     public ConfigScreenFactory<?> getModConfigScreenFactory() {
         return FabricLoader.getInstance().isModLoaded("cloth-config") ? Cloth.screen():ModMenuApi.super.getModConfigScreenFactory();
     }
+    /** A navigation button rather than a value, so Cloth's Save/Cancel state is untouched. */
+    private static final class HudPositionEntry extends me.shedaniel.clothconfig2.api.AbstractConfigListEntry<Void> {
+        private final net.minecraft.client.gui.components.Button button;
+        HudPositionEntry(Component name) {
+            super(name,false);
+            button=net.minecraft.client.gui.components.Button.builder(name,b->{
+                Minecraft.getInstance().gui.setScreen(new HudPositionScreen(getConfigScreen()));
+            }).size(150,20).build();
+        }
+        @Override public Void getValue(){return null;}
+        @Override public java.util.Optional<Void> getDefaultValue(){return java.util.Optional.empty();}
+        @Override public void save(){}
+        @Override public boolean isEdited(){return false;}
+        @Override public java.util.List<? extends net.minecraft.client.gui.components.events.GuiEventListener> children(){return java.util.List.of(button);}
+        @Override public java.util.List<? extends net.minecraft.client.gui.narration.NarratableEntry> narratables(){return java.util.List.of(button);}
+        @Override public void extractRenderState(net.minecraft.client.gui.GuiGraphicsExtractor graphics,int index,int y,int x,int width,int height,boolean hovered) {
+            super.extractRenderState(graphics,index,y,x,width,height,hovered);
+            button.setX(x);button.setY(y+1);button.setWidth(Math.min(width,Math.max(150,Minecraft.getInstance().font.width(getFieldName())+18)));
+            button.extractRenderState(graphics);
+        }
+    }
     private static final class Cloth {
         private static Component t(String key) { return Component.translatable("fluid-preview.config."+key); }
         static ConfigScreenFactory<?> screen() { return parent -> {
             var s=FluidPreview.CONFIG;
             var b=ConfigBuilder.create().setParentScreen(parent).setTitle(Component.literal("Fluid Preview"));
             var e=b.entryBuilder(); var display=b.getOrCreateCategory(t("display")); var controls=b.getOrCreateCategory(t("controls"));
+            display.addEntry(new HudPositionEntry(t("reposition_hud")));
             display.addEntry(e.startBooleanToggle(t("enabled"),s.enabled).setDefaultValue(true).setSaveConsumer(v->s.enabled=v).build());
             display.addEntry(e.startIntSlider(t("opacity"),s.opacity,0,100).setDefaultValue(40)
                     .setTextGetter(v->Component.literal(v+"%")).setSaveConsumer(v->s.opacity=v).build());
