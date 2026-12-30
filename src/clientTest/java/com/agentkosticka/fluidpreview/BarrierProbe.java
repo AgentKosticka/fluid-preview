@@ -76,7 +76,10 @@ final class BarrierProbe {
             case 6->{
                 if(wait<4)return false;
                 if(!FluidPreview.result.wet().isEmpty())throw new AssertionError("Hidden HUD continued to run the forecast");
-                mc.gui.hud.toggle();
+                mc.gui.hud.toggle();net.minecraft.client.KeyMapping.click(pin);advance();
+            }
+            case 7->{
+                if(wait<4 || FluidPreview.pinned!=null)return false;
                 System.out.println("FLUID VISUAL dam and wire stayed untouched; comparison certainty and F1 verified");
                 return true;
             }

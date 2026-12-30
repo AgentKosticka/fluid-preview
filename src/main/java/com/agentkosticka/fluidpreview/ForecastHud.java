@@ -16,6 +16,11 @@ final class ForecastHud {
     private ForecastHud() {}
     private static WaterSpread.Result last;
     private static int dry,changed,risk;
+    private static List<net.minecraft.util.FormattedCharSequence> laidOut=List.of();
+    private static net.minecraft.client.multiplayer.ClientLevel layoutLevel;
+    private static WaterSpread.Result layoutResult;
+    private static long layoutTick=Long.MIN_VALUE;
+    private static int layoutWidth,statusCount,panelWidth;
     static void register() {
         HudElementRegistry.attachElementAfter(VanillaHudElements.HOTBAR,Identifier.fromNamespaceAndPath("fluid-preview","forecast"), ForecastHud::draw);
     }
@@ -34,6 +39,11 @@ final class ForecastHud {
     private static void draw(GuiGraphicsExtractor g) {
         if(!FluidPreview.CONFIG.summary || !PreviewRenderer.active()) return;
         var mc=Minecraft.getInstance();var r=FluidPreview.result;
+        long tick=mc.level.getGameTime();
+        if(layoutLevel==mc.level && layoutTick==tick && layoutResult==r && layoutWidth==g.guiWidth()) {
+            render(g,mc);return;
+        }
+        layoutLevel=mc.level;layoutTick=tick;layoutResult=r;layoutWidth=g.guiWidth();
         if(last!=r) {
             last=r;dry=changed=0;risk=r.washouts().size();
             for(var e:r.wet().entrySet()) {
@@ -42,7 +52,14 @@ final class ForecastHud {
             }
         }
         var main=new ArrayList<Component>();
-        if(FluidPreview.pinned!=null) main.add(t("pinned"));
+        if(FluidPreview.building) {
+            var hints=new ArrayList<Component>();
+            if(FluidPreview.CONFIG.hints)hints.add(t("build_return"));
+            paint(g,mc,List.of(t("build",FluidPreview.DAMS.size())),List.of(),hints);
+            return;
+        }
+        if(!FluidPreview.DAMS.isEmpty())main.add(t("testing",FluidPreview.DAMS.size()));
+        else if(FluidPreview.pinned!=null) main.add(t(FluidPreview.realTerrain?"real_terrain":"pinned"));
         if(dry>0) main.add(t("new",dry));
         if(changed>0) main.add(t("changed",changed));
         if(!r.drained().isEmpty()) main.add(t("dries",r.drained().size()));
@@ -64,14 +81,22 @@ final class ForecastHud {
         }
         if(r.renewalMatters()) detail.add(t(FluidPreview.CONFIG.renewable?"renew_on":"renew_off"));
         if(r.partial()||comparison.partial()) detail.add(t("partial"));
+        paint(g,mc,main,detail,controls);
+    }
+    private static void paint(GuiGraphicsExtractor g,Minecraft mc,List<Component> main,List<Component> detail,List<Component> controls) {
         var lines=new ArrayList<net.minecraft.util.FormattedCharSequence>();
         int width=Math.max(70,Math.min(240,g.guiWidth()-20));
-        row(lines,main,mc.font,width);row(lines,detail,mc.font,width);int statusLines=lines.size();
+        row(lines,main,mc.font,width);row(lines,detail,mc.font,width);statusCount=lines.size();
         row(lines,controls,mc.font,width);
-        int max=0;for(var l:lines)max=Math.max(max,mc.font.width(l));
+        laidOut=List.copyOf(lines);panelWidth=0;
+        for(var l:laidOut)panelWidth=Math.max(panelWidth,mc.font.width(l));
+        render(g,mc);
+    }
+    private static void render(GuiGraphicsExtractor g,Minecraft mc) {
+        var lines=laidOut;
         int y=7;
-        g.fill(5,5,max+15,8+lines.size()*10,0x990c161b);
+        g.fill(5,5,panelWidth+15,8+lines.size()*10,0x990c161b);
         g.fill(5,5,7,8+lines.size()*10,0xff69b8da);
-        for(int i=0;i<lines.size();i++) {g.text(mc.font,lines.get(i),10,y,i==0?0xffeff8fc:i>=statusLines?0xffb6c8cf:0xffe6ca9e,false);y+=10;}
+        for(int i=0;i<lines.size();i++) {g.text(mc.font,lines.get(i),10,y,i==0?0xffeff8fc:i>=statusCount?0xffb6c8cf:0xffe6ca9e,false);y+=10;}
     }
 }

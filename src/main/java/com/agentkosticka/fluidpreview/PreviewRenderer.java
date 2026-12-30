@@ -20,10 +20,10 @@ public final class PreviewRenderer {
     private static Result guideResult;
     private static int guideOpacity;
     private static final int NEW=0x488eea,CHANGED=0x41d6b7,PALE=0xd4f4ff,AMBER=0xf5bd69,RED=0xff7767;
-    public static boolean active() { return !net.minecraft.client.Minecraft.getInstance().gui.hud.isHidden() && FluidPreview.source!=null && (!FluidPreview.result.wet().isEmpty() || !FluidPreview.result.frozen().isEmpty()) && FluidPreview.CONFIG.opacity>0; }
+    public static boolean active() { var gui=net.minecraft.client.Minecraft.getInstance().gui;return gui.screen()==null && !gui.hud.isHidden() && FluidPreview.source!=null && (FluidPreview.building || !FluidPreview.result.wet().isEmpty() || !FluidPreview.result.frozen().isEmpty()) && FluidPreview.CONFIG.opacity>0; }
     public static void draw(Frustum frustum) {
         var r=FluidPreview.result;var config=FluidPreview.CONFIG;
-        if(cached!=r) {cached=r; mesh=mesh(r,FluidPreview.source,config);}
+        if(cached!=r) {cached=r; mesh=FluidPreview.building?List.of():mesh(r,FluidPreview.source,config);}
         for(var t:mesh) if(frustum.isVisible(t.bounds)) Gizmos.addGizmo(t.drawing);
         var guide=FluidPreview.guide;
         if(guide==null || !config.directions){cachedGuide=null;guideResult=null;guideMesh=List.of();}

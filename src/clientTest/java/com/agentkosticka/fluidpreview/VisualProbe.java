@@ -28,7 +28,8 @@ final class VisualProbe {
             pin=com.mojang.blaze3d.platform.InputConstants.getKey("key.keyboard.f6");
             FluidPreview.keys().get(0).setKey(pin);net.minecraft.client.KeyMapping.resetMapping();
             s.execute(()->{
-                var sp=s.getPlayerList().getPlayer(id);var w=sp.level();var o=sp.blockPosition().above(7);
+                var sp=s.getPlayerList().getPlayer(id);var w=sp.level();// The parity rooms occupy several stories. Keep the visual gutter in its own open sky.
+                var o=new BlockPos(sp.blockPosition().getX(),160,sp.blockPosition().getZ());
                 w.getGameRules().set(net.minecraft.world.level.gamerules.GameRules.SPAWN_MOBS,false,s);
                 for(int x=-7;x<=7;x++)for(int z=-3;z<=3;z++)for(int y=-2;y<=0;y++) {
                     var b=o.offset(x,y,z);
@@ -37,9 +38,9 @@ final class VisualProbe {
                 }
                 w.setBlockAndUpdate(o.offset(-5,0,0),Blocks.WATER.defaultBlockState());
                 w.setBlockAndUpdate(o.offset(4,0,-1),Blocks.REDSTONE_WIRE.defaultBlockState());
-                // Two protected observation platforms, so no client fly-mode shortcut is needed.
+                // Stand just outside the gutter to pin the pour.
                 w.setBlockAndUpdate(o.offset(3,1,2),Blocks.SMOOTH_STONE.defaultBlockState());
-                w.setBlockAndUpdate(o.offset(0,4,5),Blocks.SMOOTH_STONE.defaultBlockState());
+                // The unobstructed overview uses vanilla creative flight; a support block would hide the pour.
                 sp.teleportTo(o.getX()+3.5,o.getY()+2,o.getZ()+2.45);
                 sp.setItemInHand(InteractionHand.MAIN_HAND,new ItemStack(Items.WATER_BUCKET));
                 sp.setItemInHand(InteractionHand.OFF_HAND,ItemStack.EMPTY);sp.inventoryMenu.broadcastChanges();base=o;
@@ -80,14 +81,15 @@ final class VisualProbe {
             case 2-> {
                 if(!wanted.equals(FluidPreview.pinned)||wait<5)return false;
                 s.execute(()->{
-                    var sp=s.getPlayerList().getPlayer(id);sp.teleportTo(base.getX()+.5,base.getY()+5,base.getZ()+5.5);
+                    var sp=s.getPlayerList().getPlayer(id);sp.getAbilities().flying=true;sp.onUpdateAbilities();
+                    sp.teleportTo(base.getX()+1.6,base.getY()+5,base.getZ()+.6);
                 });advance();
             }
             case 3-> {
                 if(wait<45||FluidPreview.guide==null || FluidPreview.guide.points().size()<2)return false;
                 if(original!=sample(mc,base))throw new AssertionError("The pinned bucket preview changed the real gutter");
                 shot(mc,"02-pinned-current");
-                s.execute(()->{var sp=s.getPlayerList().getPlayer(id);sp.setItemInHand(InteractionHand.MAIN_HAND,
+                s.execute(()->{var sp=s.getPlayerList().getPlayer(id);sp.getAbilities().flying=false;sp.onUpdateAbilities();sp.setItemInHand(InteractionHand.MAIN_HAND,
                      new ItemStack(Items.STICK));sp.inventoryMenu.broadcastChanges();});advance();
             }
             case 4->{

@@ -47,5 +47,9 @@
   "fluid-preview.hud.trace.bank": "Current meets a bank",
   "fluid-preview.hud.trace.dry": "Water ends here",
   "fluid-preview.hud.aim_trace": "Aim at water to trace",
-  "fluid-preview.hud.unconfirmed": "Protection unconfirmed"
+  "fluid-preview.hud.unconfirmed": "Protection unconfirmed",
+  "fluid-preview.hud.build": "Planned barriers: %s",
+  "fluid-preview.hud.build_return": "Build on the outlines. Hold your bucket to check.",
+  "fluid-preview.hud.testing": "Test barriers: %s",
+  "fluid-preview.hud.real_terrain": "Pinned · Real terrain"
 }

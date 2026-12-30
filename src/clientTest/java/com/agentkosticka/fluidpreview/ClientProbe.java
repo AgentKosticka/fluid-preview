@@ -40,7 +40,9 @@ public final class ClientProbe implements ClientModInitializer {
     private final VisualProbe visual=new VisualProbe();
     private final RedstoneClickProbe redstone=new RedstoneClickProbe();
     private final BarrierProbe barriers=new BarrierProbe();
-    private boolean handsDone,mergesDone,visualDone,barriersDone;
+    private final ConfidenceProbe confidence=new ConfidenceProbe();
+    private final OffhandProbe offhand=new OffhandProbe();
+    private boolean handsDone,mergesDone,visualDone,barriersDone,confidenceDone,redstoneDone;
     private int index,tick,waited,keyStage,handStage,handTicks;
     private com.mojang.blaze3d.platform.InputConstants.Key pinKey,damKey;
     private BlockPos base;
@@ -57,13 +59,19 @@ public final class ClientProbe implements ClientModInitializer {
             started=true; ClientTestWorld.open(mc); return;
         }
         if (mc.level==null || mc.player==null || mc.gui.screen()!=null) return;
+        mc.gui.toastManager().clear(); // Disposable fixtures unlock recipes; keep those toasts out of the screenshots.
         var server=mc.getSingleplayerServer(); if (server==null || server.isPublished()) throw new AssertionError("Local integrated world required");
         if ("clicks".equals(System.getProperty("fluid.preview.probe"))) {
-            if(redstone.tick(mc)){System.out.println("FLUID PREVIEW PASS native redstone clicks");mc.stop();}return;
+            if(!redstoneDone)redstoneDone=redstone.tick(mc);
+            else if(offhand.tick(mc)){System.out.println("FLUID PREVIEW PASS native redstone and offhand clicks");mc.stop();}return;
         }
         if ("visual".equals(System.getProperty("fluid.preview.probe"))) {
             if(!visualDone)visualDone=visual.tick(mc);
-            else if(barriers.tick(mc)){System.out.println("FLUID PREVIEW PASS visual workflow | "+timing());mc.stop();}return;
+            else if(!barriersDone)barriersDone=barriers.tick(mc);
+            else if(confidence.tick(mc)){System.out.println("FLUID PREVIEW PASS visual workflow | "+timing());mc.stop();}return;
+        }
+        if ("builder".equals(System.getProperty("fluid.preview.probe"))) {
+            if(confidence.tick(mc)){System.out.println("FLUID PREVIEW PASS confirmed builder workflow | "+timing());mc.stop();}return;
         }
         if ("merges".equals(System.getProperty("fluid.preview.probe"))) {
             if(merges.tick(mc)) {System.out.println("FLUID PREVIEW PASS native merge suite");mc.stop();}return;
@@ -73,7 +81,9 @@ public final class ClientProbe implements ClientModInitializer {
             else if(!mergesDone) mergesDone=merges.tick(mc);
             else if(!visualDone)visualDone=visual.tick(mc);
             else if(!barriersDone)barriersDone=barriers.tick(mc);
-            else if(redstone.tick(mc)) {
+            else if(!confidenceDone)confidenceDone=confidence.tick(mc);
+            else if(!redstoneDone)redstoneDone=redstone.tick(mc);
+            else if(offhand.tick(mc)) {
                 System.out.println("FLUID PREVIEW PASS "+passed+" | rendered "+frames+" frames | bucket eligibility passed | "+timing());
                 mc.stop();
             }

@@ -28,7 +28,17 @@ jobs:
           loader=$(sed -n 's/^loader_version=//p' gradle.properties)
           version=$(sed -n 's/^mod_version=//p' gradle.properties)
           file="build/libs/fluid-preview-$version+$game"
-          xvfb-run -a python3 scripts/client_smoke.py --minecraft "$game" --loader "$loader" --jar "$file.jar" --probe "$file-probe.jar"
+          xvfb-run -a python3 scripts/client_smoke.py --minecraft "$game" --loader "$loader" --jar "$file.jar" --probe "$file-probe.jar" --timeout 420 --work-dir "$RUNNER_TEMP/fluid-native-check"
+      - name: Save native test screenshots and diagnostics
+        uses: actions/upload-artifact@v4
+        if: always() && runner.os == 'Linux'
+        with:
+          name: fluid-preview-native-check
+          retention-days: 7
+          path: |
+            ${{ runner.temp }}/fluid-native-check/client.log
+            ${{ runner.temp }}/fluid-native-check/game/screenshots/0*.png
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux'
         with:

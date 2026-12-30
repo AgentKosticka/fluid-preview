@@ -47,5 +47,9 @@
   "fluid-preview.hud.trace.bank": "Proud končí u břehu",
   "fluid-preview.hud.trace.dry": "Zde voda končí",
   "fluid-preview.hud.aim_trace": "Zaměř vodu a sleduj proud",
-  "fluid-preview.hud.unconfirmed": "Ochranu nelze potvrdit"
+  "fluid-preview.hud.unconfirmed": "Ochranu nelze potvrdit",
+  "fluid-preview.hud.build": "Plánované zábrany: %s",
+  "fluid-preview.hud.build_return": "Stav na obrysech. Výsledek zkontroluj s kbelíkem.",
+  "fluid-preview.hud.testing": "Zkušební zábrany: %s",
+  "fluid-preview.hud.real_terrain": "Připnuto · Skutečný terén"
 }

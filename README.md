@@ -6,7 +6,7 @@ Hold a water bucket and aim at a block. See where the water would go, which way 
 
 Install the Fabric build for Minecraft Java 26.4.1 alongside Fabric API. No server mod is needed. Mod Menu and Cloth Config are optional.
 
-1. Hold a water bucket and look at the block face where you'd pour. An offhand bucket also works with an empty main hand or an ordinary pickaxe. Sneak to pour against a chest or repeater instead of opening the chest or changing its delay.
+1. Hold a water bucket and look at the block face where you'd pour. An offhand bucket also works with an empty main hand, a regular pickaxe, sword or stick. Sneak to pour against a chest or repeater instead of opening the chest or changing its delay.
 2. Blue is newly wet ground. Mint marks changes to water that's already there. An unchanged river stays unpainted. The white diamond is your proposed source; a red cross marks wire, torches or other blocks directly in the water's path.
 3. Press **K** to pin the pour, then point at the water. You can rebind the pin key in Controls or Mod Menu. A bright line follows the predicted surface current until it meets a bank, reaches dry ground, stops, drops or leaves the surveyed area. It isn't an item-trajectory simulator.
 
@@ -14,7 +14,7 @@ Install the Fabric build for Minecraft Java 26.4.1 alongside Fabric API. No serv
 
 With the pour pinned, aim as if you were placing a block and press **Shift + K**. If you rebind either key, use your own sneak and pin keys. You can also bind a separate barrier key. Compare the summary with the unobstructed pour: **Kept dry** counts blocks the water no longer reaches; **New spill** counts blocks it reaches instead. A green check marks a fragile block the barrier would save on a complete survey. If a hidden route could still reach it, the preview shows an amber question mark instead and does not promise dry ground. A block covered by the barrier itself does not count as saved.
 
-Use the same shortcut at the same spot to remove the barrier. If the pin key conflicts with another mod, the preview asks you to rebind it rather than running both actions. A dam at the foot of a waterfall can divert water above your pour. You can try up to 16 barriers. Unpin the source or put the bucket away to clear the whole plan. The preview never places the barriers or changes the real water.
+Use the same shortcut at the same spot to remove the barrier. If the pin key conflicts with another mod, the preview asks you to rebind it rather than running both actions. A dam at the foot of a waterfall can divert water above your pour. You can try up to 16 barriers. Switch to building blocks to keep just the dam outlines while you put real blocks in place. Hold your bucket again. Full blocks the survey can see replace their test barriers. A missing block, slab or fence still counts as a **Test barrier**: the forecast assumes a full wall there. When the last full block is confirmed, **Real terrain** means no test barriers remain. To check a partly built dam as it stands, clear the pin and aim the bucket again. Unpin the source or select an unrelated item to clear the plan. The preview never places blocks or changes the real water.
 
 ## Reading the water
 
@@ -25,7 +25,7 @@ Use the same shortcut at the same spot to remove the barrier. If the pin key con
 
 ## Scope
 
-The preview estimates the settled result of **one water bucket** on stationary terrain. It reads loaded blocks within line of sight, performs its work in small client-thread slices and refreshes while you aim. It doesn't request chunks, place blocks or send mod packets. Put the bucket away or hide the HUD with F1 to dismiss the overlay.
+The preview estimates the settled result of **one water bucket** on stationary terrain. It reads loaded blocks within line of sight, performs its work in small client-thread slices and refreshes while you aim. It doesn't request chunks, place blocks or send mod packets. F1 hides the overlay and suspends the survey.
 
 Waterlogging, drops, merging streams and washout are included. Lava reactions, moving blocks, item collisions, secondary redstone updates and server plugins are not. Existing currents can move while a forecast is being drawn. You can lower the survey's horizontal or vertical reach in Mod Menu.
 
