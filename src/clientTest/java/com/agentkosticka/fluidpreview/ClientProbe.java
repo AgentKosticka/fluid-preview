@@ -26,6 +26,7 @@ import net.minecraft.world.phys.Vec3;
 public final class ClientProbe implements ClientModInitializer {
     private static int frames;
     public static void rendered() { frames++; }
+    static int renderedFrames(){return frames;}
     private static final long[] timings=new long[32768];
     private static int measured;
     public static void slice(long nanos){if(measured<timings.length)timings[measured++]=nanos;}
@@ -38,9 +39,17 @@ public final class ClientProbe implements ClientModInitializer {
     private boolean started;
     private final MergeProbe merges=new MergeProbe();
     private final LiquidProbe liquids=new LiquidProbe();
+    private final ExistingLiquidProbe existing=new ExistingLiquidProbe();
+    private boolean existingDone;
     private boolean liquidsDone,modLiquidDone,controllerDone,mixedVisualDone;
     private final ControllerLiquidsProbe controller=new ControllerLiquidsProbe();
     private final MixedVisualProbe mixedVisual=new MixedVisualProbe();
+    private final VirtualSolidProbe virtualSolid=new VirtualSolidProbe();
+    private final AdaptiveReachProbe adaptive=new AdaptiveReachProbe();
+    private boolean adaptiveDone;
+    private final RealControllerProbe realController=new RealControllerProbe();
+    private boolean realControllerDone;
+    private boolean virtualSolidDone;
     private final ModLiquidProbe modLiquid=new ModLiquidProbe();
     private final VisualProbe visual=new VisualProbe();
     private final RedstoneClickProbe redstone=new RedstoneClickProbe();
@@ -73,6 +82,26 @@ public final class ClientProbe implements ClientModInitializer {
         if(mc.gui.screen()!=null)return;
         mc.gui.toastManager().clear(); // Disposable fixtures unlock recipes; keep those toasts out of the screenshots.
         var server=mc.getSingleplayerServer(); if (server==null || server.isPublished()) throw new AssertionError("Local integrated world required");
+        if("nativeflow".equals(System.getProperty("fluid.preview.probe"))){
+            if(!realControllerDone)realControllerDone=realController.tick(mc);
+            else if(adaptive.tick(mc)){System.out.println("FLUID PREVIEW PASS actual settle-first and rendered adaptive reach");mc.stop();}
+            return;
+        }
+        if("realcontroller".equals(System.getProperty("fluid.preview.probe"))){
+            if(realController.tick(mc)){System.out.println("FLUID PREVIEW PASS actual client settle-first controller");mc.stop();}return;
+        }
+        if("adaptive".equals(System.getProperty("fluid.preview.probe"))){
+            if(adaptive.tick(mc)){System.out.println("FLUID PREVIEW PASS source-independent adaptive reach");mc.stop();}return;
+        }
+        if("controls".equals(System.getProperty("fluid.preview.probe"))){
+            if(!controllerDone)controllerDone=controller.tick(mc);
+            else if(!virtualSolidDone)virtualSolidDone=virtualSolid.tick(mc);
+            else if(plans.tick(mc)){System.out.println("FLUID PREVIEW PASS pending indicator, dependent and ordinary K controls");mc.stop();}
+            return;
+        }
+        if("virtualsolid".equals(System.getProperty("fluid.preview.probe"))){
+            if(virtualSolid.tick(mc)){System.out.println("FLUID PREVIEW PASS virtual reaction support");mc.stop();}return;
+        }
         if("mixedvisual".equals(System.getProperty("fluid.preview.probe"))){
             if(mixedVisual.tick(mc)){System.out.println("FLUID PREVIEW PASS mixed liquid visual");mc.stop();}return;
         }
@@ -81,6 +110,9 @@ public final class ClientProbe implements ClientModInitializer {
         }
         if("modded".equals(System.getProperty("fluid.preview.probe"))){
             if(modLiquid.tick(mc)){System.out.println("FLUID PREVIEW PASS registered modded liquid");mc.stop();}return;
+        }
+        if("existing".equals(System.getProperty("fluid.preview.probe"))){
+            if(existing.tick(mc)){System.out.println("FLUID PREVIEW PASS native existing liquid settlement");mc.stop();}return;
         }
         if("liquids".equals(System.getProperty("fluid.preview.probe"))){
             if(liquids.tick(mc)){System.out.println("FLUID PREVIEW PASS native mixed liquids");mc.stop();}return;
@@ -106,9 +138,13 @@ public final class ClientProbe implements ClientModInitializer {
             if(!handsDone) handsDone=testHands(mc);
             else if(!mergesDone) mergesDone=merges.tick(mc);
             else if(!liquidsDone)liquidsDone=liquids.tick(mc);
+            else if(!existingDone)existingDone=existing.tick(mc);
             else if(!modLiquidDone)modLiquidDone=modLiquid.tick(mc);
             else if(!controllerDone)controllerDone=controller.tick(mc);
             else if(!mixedVisualDone)mixedVisualDone=mixedVisual.tick(mc);
+            else if(!virtualSolidDone)virtualSolidDone=virtualSolid.tick(mc);
+            else if(!adaptiveDone)adaptiveDone=adaptive.tick(mc);
+            else if(!realControllerDone)realControllerDone=realController.tick(mc);
             else if(!visualDone)visualDone=visual.tick(mc);
             else if(!plansDone)plansDone=plans.tick(mc);
             else if(!redstoneDone)redstoneDone=redstone.tick(mc);

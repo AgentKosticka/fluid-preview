@@ -30,7 +30,9 @@ public final class WaterSpread {
         public Pos step(Step d){return new Pos(x+d.x,y+d.y,z+d.z);}
         Pos offset(int a,int b,int c){return new Pos(x+a,y+b,z+c);}
     }
-    public record Pour(Pos pos,LiquidProfile liquid){}
+    public record Pour(Pos pos,LiquidProfile liquid,Pos support){
+        public Pour(Pos pos,LiquidProfile liquid){this(pos,liquid,null);}
+    }
     public enum Type { AIR,WASHABLE,WALL,CONTAINER,BLUE_ICE,SOUL_SOIL,EXISTING_FLUID,UNKNOWN }
     public enum Reaction { OBSIDIAN,COBBLESTONE,STONE,BRITTLE_ICE,BASALT }
     public interface PartialShape {boolean seals(Step side,PartialShape neighbour);}
@@ -71,9 +73,17 @@ public final class WaterSpread {
     public record Result(Map<Pos,Wet> wet,Map<Pos,Integer> drained,Set<Pos> frozen,Set<Pos> washouts,Set<Pos> uncertainEdges,boolean partial,boolean limited,
         Map<Pos,Integer> surface,Map<Pos,Integer> oldSurface,Map<Pos,Byte> openCorners,Map<Pos,Dry> dry,Map<Pos,Current> currents,boolean renewalMatters,boolean existingSource,
         Set<Pos> placed,Set<Pos> blockedSources,Set<Pos> unknownSources,
-        Map<Pos,LiquidProfile> liquids,Map<Pos,LiquidProfile> oldLiquids,Map<Pos,Reaction> reactions,Set<Pos> fireRisks,boolean approximate){
+        Map<Pos,LiquidProfile> liquids,Map<Pos,LiquidProfile> oldLiquids,Map<Pos,Reaction> reactions,Set<Pos> fireRisks,boolean approximate,
+        Map<Pos,Integer> baselineSurface,Map<Pos,LiquidProfile> baselineLiquids,Map<Pos,Reaction> baselineReactions,boolean baselinePartial,Set<Pos> frontier){
+        public Result(Map<Pos,Wet> wet,Map<Pos,Integer> drained,Set<Pos> frozen,Set<Pos> washouts,Set<Pos> uncertainEdges,boolean partial,boolean limited,
+                      Map<Pos,Integer> surface,Map<Pos,Integer> oldSurface,Map<Pos,Byte> openCorners,Map<Pos,Dry> dry,Map<Pos,Current> currents,boolean renewalMatters,boolean existingSource,
+                      Set<Pos> placed,Set<Pos> blockedSources,Set<Pos> unknownSources,Map<Pos,LiquidProfile> liquids,Map<Pos,LiquidProfile> oldLiquids,
+                      Map<Pos,Reaction> reactions,Set<Pos> fireRisks,boolean approximate){
+            this(wet,drained,frozen,washouts,uncertainEdges,partial,limited,surface,oldSurface,openCorners,dry,currents,renewalMatters,existingSource,
+                placed,blockedSources,unknownSources,liquids,oldLiquids,reactions,fireRisks,approximate,Map.of(),Map.of(),Map.of(),false,Set.of());
+        }
         public static final Result EMPTY=new Result(Map.of(),Map.of(),Set.of(),Set.of(),Set.of(),false,false,
-            Map.of(),Map.of(),Map.of(),Map.of(),Map.of(),false,false,Set.of(),Set.of(),Set.of(),Map.of(),Map.of(),Map.of(),Set.of(),false);
+            Map.of(),Map.of(),Map.of(),Map.of(),Map.of(),false,false,Set.of(),Set.of(),Set.of(),Map.of(),Map.of(),Map.of(),Set.of(),false,Map.of(),Map.of(),Map.of(),false,Set.of());
     }
     static final int MAX_SOURCES=16;
     private static final int NO_DROP=100;
@@ -94,6 +104,15 @@ public final class WaterSpread {
     private final Set<Pos> vectorSeen=new HashSet<>();
     private final View view;
     private final List<Pour> pours;
+    private final List<Pos> anchors,observedWetSeeds;
+    private final boolean settleExisting;
+    private final ArrayDeque<Pos> discoveries=new ArrayDeque<>();
+    private final Set<Pos> discovered=new HashSet<>();
+    private Map<Pos,Content> baselineChanges=Map.of();
+    private Map<Pos,Reaction> baselineReactions=Map.of();
+    private int observedSeedIndex;
+    private Baseline baselineSnapshot;
+    private boolean baselineRunning,baselinePartial;
     private final int radius,depth,maxLookups,maxChanges,maxTicks;
     private final boolean renew;
     private int seedIndex,ticks,readsInSlice;
@@ -107,20 +126,73 @@ public final class WaterSpread {
         this(view,sources.stream().map(p->new Pour(p,LiquidProfile.WATER)).toList(),radius,depth,renew,true);
     }
     private WaterSpread(View view,List<Pour> sources,int radius,int depth,boolean renew,boolean typed){
+        this(view,sources,List.of(),List.of(),radius,depth,renew,false,false);
+    }
+    private WaterSpread(View view,List<Pour> sources,List<Pos> observedWetSeeds,List<Pos> surveyAnchors,int radius,int depth,boolean renew,boolean settleExisting,boolean expanded){
         this.view=view;
-        var unique=new LinkedHashMap<Pos,LiquidProfile>();
-        for(Pour pour:sources)if(pour.liquid!=null)unique.putIfAbsent(pour.pos,pour.liquid);
-        pours=unique.entrySet().stream().map(e->new Pour(e.getKey(),e.getValue())).toList();
+        this.settleExisting=settleExisting;
+        this.baselineRunning=settleExisting;
+        var unique=new LinkedHashMap<Pos,Pour>();
+        for(Pour pour:sources)if(pour.liquid!=null)unique.putIfAbsent(pour.pos,pour);
+        pours=List.copyOf(unique.values());
         if(pours.size()>MAX_SOURCES)throw new IllegalArgumentException("Too many liquid placements");
-        this.radius=Math.clamp(radius,1,32);this.depth=Math.clamp(depth,1,128);this.renew=renew;
-        int n=Math.max(1,pours.size());
-        maxLookups=Math.min(16000,Math.max(1600,this.depth*120)*n);
-        maxChanges=Math.min(8192,Math.max(512,this.depth*32)*n);
-        maxTicks=Math.min(131072,Math.max(8192,this.depth*160)*n);
+        var centres=new LinkedHashSet<Pos>();
+        for(Pour pour:pours)centres.add(pour.pos);
+        centres.addAll(surveyAnchors);
+        if(centres.isEmpty()&&!observedWetSeeds.isEmpty())centres.add(observedWetSeeds.getFirst());
+        if(centres.size()>MAX_SOURCES*2+2)throw new IllegalArgumentException("Too many forecast centres");
+        this.anchors=List.copyOf(centres);
+        this.observedWetSeeds=List.copyOf(new LinkedHashSet<>(observedWetSeeds));
+        this.radius=Math.clamp(radius,1,expanded?64:32);this.depth=Math.clamp(depth,1,expanded?256:128);this.renew=renew;
+        int n=Math.max(1,anchors.size());
+        maxLookups=expanded?Math.min(64000,Math.max(8000,this.depth*240)*n):Math.min(16000,Math.max(1600,this.depth*120)*n);
+        maxChanges=expanded?Math.min(32768,Math.max(2048,this.depth*128)*n):Math.min(8192,Math.max(512,this.depth*32)*n);
+        maxTicks=expanded?Math.min(262144,Math.max(32768,this.depth*1024)*n):Math.min(131072,Math.max(8192,this.depth*160)*n);
         approximate=pours.stream().anyMatch(p->p.liquid.approximate());
     }
     public static WaterSpread multi(View view,List<Pour> sources,int radius,int depth,boolean renew){
         return new WaterSpread(view,sources,radius,depth,renew,true);
+    }
+    /** Settle known real liquids before placing any hypothetical sources. Observed seeds must
+     * come from the client's bounded visible survey, not an unrestricted world scan. */
+    public static WaterSpread settled(View view,List<Pour> hypothetical,List<Pos> observedWetSeeds,List<Pos> anchors,int radius,int depth,boolean renew){
+        return settled(view,hypothetical,observedWetSeeds,anchors,radius,depth,renew,false);
+    }
+    public static WaterSpread settled(View view,List<Pour> hypothetical,List<Pos> observedWetSeeds,List<Pos> anchors,int radius,int depth,boolean renew,boolean expanded){
+        return new WaterSpread(view,hypothetical,observedWetSeeds,anchors,radius,depth,renew,true,expanded);
+    }
+    /** A settled read-only snapshot, reusable when only the hypothetical aim changes. */
+    public static final class Baseline {
+        private final Map<Pos,Cell> original;
+        private final Map<Pos,Content> changes;
+        private final Map<Pos,Reaction> reactions;
+        private final Set<Pos> discovered,washed,active,edges,unresolved,bounds,hotCells;
+        private final List<Pos> anchors;
+        private final boolean partial,limited,renewalMatters,approximate,valid;
+        private Baseline(WaterSpread job){
+            original=Map.copyOf(job.cache);changes=job.baselineChanges;reactions=job.baselineReactions;
+            discovered=Set.copyOf(job.discovered);washed=Set.copyOf(job.washed);active=Set.copyOf(job.active);
+            edges=Set.copyOf(job.edges);unresolved=Set.copyOf(job.unresolved);bounds=Set.copyOf(job.bounds);
+            hotCells=Set.copyOf(job.hotCells);anchors=job.anchors;
+            partial=job.baselinePartial;limited=job.limited;renewalMatters=job.renewalMatters;
+            approximate=job.approximate;valid=job.valid;
+        }
+    }
+    public Baseline baseline(){return baselineSnapshot;}
+    public static WaterSpread fromBaseline(View view,Baseline snapshot,List<Pour> hypothetical,List<Pos> additionalAnchors,int radius,int depth,boolean renew){
+        return fromBaseline(view,snapshot,hypothetical,additionalAnchors,radius,depth,renew,false);
+    }
+    public static WaterSpread fromBaseline(View view,Baseline snapshot,List<Pour> hypothetical,List<Pos> additionalAnchors,int radius,int depth,boolean renew,boolean expanded){
+        if(snapshot==null)throw new IllegalArgumentException("Baseline is not settled");
+        var centres=new LinkedHashSet<>(snapshot.anchors);centres.addAll(additionalAnchors);
+        var job=new WaterSpread(view,hypothetical,List.of(),List.copyOf(centres),radius,depth,renew,true,expanded);
+        job.baselineRunning=false;job.baselineSnapshot=snapshot;job.baselineChanges=snapshot.changes;job.baselineReactions=snapshot.reactions;
+        job.cache.putAll(snapshot.original);job.changes.putAll(snapshot.changes);job.reactions.putAll(snapshot.reactions);
+        job.discovered.addAll(snapshot.discovered);job.washed.addAll(snapshot.washed);job.active.addAll(snapshot.active);
+        job.edges.addAll(snapshot.edges);job.unresolved.addAll(snapshot.unresolved);job.bounds.addAll(snapshot.bounds);job.hotCells.addAll(snapshot.hotCells);
+        job.baselinePartial=snapshot.partial;job.limited=snapshot.limited;job.renewalMatters=snapshot.renewalMatters;
+        job.approximate|=snapshot.approximate;job.valid=snapshot.valid;
+        return job;
     }
     public static Result predict(View view,Pos source,int radius,int depth){return predict(view,List.of(source),radius,depth,true);}
     public static Result predict(View view,Pos source,int radius,int depth,boolean renew){return predict(view,List.of(source),radius,depth,renew);}
@@ -131,8 +203,7 @@ public final class WaterSpread {
     private static boolean lava(LiquidProfile p){return p!=null&&p.id().equals(LiquidProfile.LAVA_OVERWORLD.id());}
     private boolean inside(Pos p){return within(p,0);}
     private boolean within(Pos p,int halo){
-        for(int i=0;i<pours.size();i++){
-            Pos s=pours.get(i).pos;
+        for(Pos s:anchors){
             if(p.y<=s.y+Math.min(depth,16)+halo&&p.y>=s.y-depth-halo&&
                 Math.abs(p.x-s.x)<=radius+halo&&Math.abs(p.z-s.z)<=radius+halo)return true;
         }
@@ -146,6 +217,12 @@ public final class WaterSpread {
             if(readsInSlice>0&&System.nanoTime()>=deadline)throw PAUSE;
             readsInSlice++;cell=view.read(p);cache.put(p,cell);
             if(cell.liquid!=null&&cell.liquid.approximate())approximate=true;
+            if(settleExisting&&inside(p)&&!cell.uncertain()&&cell.water>0&&cell.liquid!=null){
+                if(baselineRunning&&discovered.add(p))discoveries.add(p);
+                // A previously unsurveyed live stream outside the settled region
+                // cannot be treated as definitely at equilibrium.
+                else if(!baselineRunning&&!discovered.contains(p))baselinePartial=true;
+            }
         }
         return cell;
     }
@@ -182,7 +259,7 @@ public final class WaterSpread {
     }
     private boolean budget(Pos p){
         if(!inside(p)||changes.size()+pending.size()>=maxChanges&&!changes.containsKey(p)&&!pending.containsKey(p)){
-            limited=true;edges.add(p);return false;
+            limited=true;edges.add(p);bounds.add(p);return false;
         }
         return true;
     }
@@ -240,6 +317,21 @@ public final class WaterSpread {
         // Changes and immediate solidification happen in insertion order.
         while(seedIndex<pours.size()){
             Pour pour=pours.get(seedIndex);Pos p=pour.pos;var profile=pour.liquid;
+            if(pour.support!=null){
+                // A dependent bucket uses a solid face produced by all earlier
+                // pours. Allow those pours to finish their liquid ticks first.
+                if(!queue.isEmpty()&&ticks<maxTicks)return;
+                Cell support=land(pour.support);
+                if(support.uncertain()||limited&&!reactions.containsKey(pour.support)){
+                    unknownSources.add(p);seedIndex++;continue;
+                }
+                if(!reactions.containsKey(pour.support)&&!(support.support&&support.faces==0)){
+                    blockedSources.add(p);seedIndex++;continue;
+                }
+                if(!java.util.Arrays.stream(NEIGHBOURS).anyMatch(d->p.step(d).equals(pour.support))){
+                    blockedSources.add(p);seedIndex++;continue;
+                }
+            }
             Cell seed=land(p);var prior=content(p);
             if(seed.uncertain())unknownSources.add(p);
             else if(reactions.containsKey(p)||!(seed.admits(profile)||seed.type==Type.CONTAINER&&water(profile)))blockedSources.add(p);
@@ -254,11 +346,55 @@ public final class WaterSpread {
         }
         initialized=true;
     }
+    private void discoverBaseline(){
+        while(observedSeedIndex<observedWetSeeds.size()){
+            Pos p=observedWetSeeds.get(observedSeedIndex);
+            if(inside(p)){
+                Cell c=read(p);
+                if(c.uncertain()){edges.add(p);unresolved.add(p);}
+            }
+            observedSeedIndex++;
+            if(System.nanoTime()>=deadline&&observedSeedIndex<observedWetSeeds.size())throw PAUSE;
+        }
+        while(!discoveries.isEmpty()){
+            Pos p=discoveries.element();
+            // Follow only known adjacent fluid cells. This discovers upstream,
+            // downstream and contacting liquids without scanning arbitrary dry terrain.
+            for(Step d:NEIGHBOURS)read(p.step(d));
+            if(content(p).code>0){schedule(p);valid=true;if(lava(content(p).liquid))hotCells.add(p);}
+            discoveries.removeFirst();
+            if(System.nanoTime()>=deadline&&!discoveries.isEmpty())throw PAUSE;
+        }
+    }
+    private void finishBaseline(){
+        limited|=!queue.isEmpty();
+        baselinePartial=limited||!edges.isEmpty();
+        baselineChanges=Map.copyOf(changes);
+        baselineReactions=Map.copyOf(reactions);
+        baselineRunning=false;
+        baselineSnapshot=new Baseline(this);
+        // Reset the clock, not the terrain: washed blocks and solid reactions are
+        // retained as real settled terrain for the later hypothetical buckets.
+        queue.clear();queued.clear();virtualTime=0;enqueueOrder=0;ticks=0;
+    }
     /** Each predicted liquid tick and each source placement commits atomically. */
     public Result advance(long deadlineNanos){
         if(finished)return result;
         deadline=deadlineNanos;readsInSlice=0;
         try{
+            if(baselineRunning){
+                discoverBaseline();
+                while(!queue.isEmpty()&&ticks<maxTicks){
+                    Task task=queue.peek();
+                    if(queued.get(task.pos)!=task){queue.remove();continue;}
+                    virtualTime=task.due;tick(task.pos);prepareCommit();
+                    queue.remove();queued.remove(task.pos);commit();ticks++;
+                    discoverBaseline();
+                    if(System.nanoTime()>=deadline&&!queue.isEmpty())return null;
+                }
+                finishBaseline();
+            }
+            do {
             if(!initialized)begin();
             while(!queue.isEmpty()&&ticks<maxTicks){
                 Task task=queue.peek();
@@ -267,10 +403,12 @@ public final class WaterSpread {
                 queue.remove();queued.remove(task.pos);commit();ticks++;
                 if(System.nanoTime()>=deadline&&!queue.isEmpty())return null;
             }
+            }while(!initialized);
             if(!capturing){
                 limited|=!queue.isEmpty();capturing=true;
                 if(valid){
                     for(var source:placed)offerVector(source);
+                    if(settleExisting)for(Pos p:discovered)offerVector(p);
                     for(Pos p:changes.keySet()){
                         offerVector(p);for(Step d:NEIGHBOURS)offerVector(p.step(d));
                     }
@@ -286,7 +424,7 @@ public final class WaterSpread {
                 if(System.nanoTime()>=deadline&&!fireQueue.isEmpty())return null;
             }
         }catch(Pause ignored){pending.clear();pendingReactions.clear();return null;}
-        finished=true;return result=pours.isEmpty()?Result.EMPTY:finish();
+        finished=true;return result=pours.isEmpty()&&!settleExisting?Result.EMPTY:finish();
     }
     private void offerVector(Pos p){
         if(inside(p)&&knownWater(p,false)>0&&vectorSeen.size()<maxChanges&&vectorSeen.add(p))vectors.add(p);
@@ -478,12 +616,18 @@ public final class WaterSpread {
     private Result finish(){
         var surface=new HashMap<Pos,Integer>();var oldSurface=new HashMap<Pos,Integer>();
         var liquids=new HashMap<Pos,LiquidProfile>();var oldLiquids=new HashMap<Pos,LiquidProfile>();
+        var baselineSurface=new HashMap<Pos,Integer>();var baselineLiquids=new HashMap<Pos,LiquidProfile>();
         var currents=new HashMap<Pos,Current>();var dry=new HashMap<Pos,Dry>();var openCorners=new HashMap<Pos,Byte>();
         Set<Pos> candidates=new LinkedHashSet<>(changes.keySet());candidates.addAll(placed);
         for(var p:changes.keySet())for(var d:NEIGHBOURS)candidates.add(p.step(d));
         var visible=new LinkedHashMap<Pos,Wet>();var drained=new HashMap<Pos,Integer>();
         for(Pos p:cache.keySet()){
             int old=knownWater(p,true);if(old>0){oldSurface.put(p,old);oldLiquids.put(p,knownLiquid(p,true));}
+            if(settleExisting){
+                var baseline=baselineChanges.get(p);
+                if(baseline==null&&old>0)baseline=new Content(old,knownLiquid(p,true));
+                if(baseline!=null&&baseline.code>0){baselineSurface.put(p,baseline.code);baselineLiquids.put(p,baseline.liquid);}
+            }
             int code=knownWater(p,false);
             int airBits=(old==0&&!cache.get(p).support?1:0)|(code==0&&!land(p).support?2:0);
             if(airBits!=0)openCorners.put(p,(byte)airBits);
@@ -507,10 +651,18 @@ public final class WaterSpread {
         }
         Set<Pos> cautions=new HashSet<>(bounds);cautions.retainAll(visible.keySet());
         for(var p:visible.keySet())for(Step side:NEIGHBOURS)if(unresolved.contains(p.step(side))&&open(p,side)){cautions.add(p);break;}
+        var frontier=new HashSet<Pos>(bounds);
+        if(limited){
+            // A work-limit stop can leave scheduled known liquid cells untouched.
+            // These are legitimate extension witnesses, unlike arbitrary hidden cells.
+            for(Task task:queued.values())if(cachedContent(task.pos).code>0)frontier.add(task.pos);
+            for(Pos p:edges)if(knownWater(p,false)>0)frontier.add(p);
+        }
+        frontier.removeIf(p->!inside(p)||!cache.containsKey(p)||cache.get(p).uncertain());
         var frozen=new HashSet<Pos>();for(var e:reactions.entrySet())if(e.getValue()==Reaction.BRITTLE_ICE)frozen.add(e.getKey());
         boolean already=!placed.isEmpty()&&placed.stream().allMatch(p->knownWater(p,true)==SOURCE&&same(knownLiquid(p,true),knownLiquid(p,false)));
         return new Result(Map.copyOf(visible),Map.copyOf(drained),Set.copyOf(frozen),Set.copyOf(washed),Set.copyOf(cautions),
-            !edges.isEmpty()||limited||!unknownSources.isEmpty(),limited,Map.copyOf(surface),Map.copyOf(oldSurface),Map.copyOf(openCorners),Map.copyOf(dry),Map.copyOf(currents),
-            renewalMatters,already,Set.copyOf(placed),Set.copyOf(blockedSources),Set.copyOf(unknownSources),Map.copyOf(liquids),Map.copyOf(oldLiquids),Map.copyOf(reactions),Set.copyOf(fireRisks),approximate);
+            !edges.isEmpty()||limited||baselinePartial||!unknownSources.isEmpty(),limited,Map.copyOf(surface),Map.copyOf(oldSurface),Map.copyOf(openCorners),Map.copyOf(dry),Map.copyOf(currents),
+            renewalMatters,already,Set.copyOf(placed),Set.copyOf(blockedSources),Set.copyOf(unknownSources),Map.copyOf(liquids),Map.copyOf(oldLiquids),Map.copyOf(reactions),Set.copyOf(fireRisks),approximate,Map.copyOf(baselineSurface),Map.copyOf(baselineLiquids),baselineReactions,baselinePartial,Set.copyOf(frontier));
     }
 }

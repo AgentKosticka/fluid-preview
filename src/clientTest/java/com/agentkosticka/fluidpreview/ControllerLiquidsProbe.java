@@ -23,6 +23,8 @@ final class ControllerLiquidsProbe {
     private volatile BlockPos base;
     private final Set<Pos> rapidTargets=new HashSet<>();
     private boolean captured;
+    private boolean indicatorShot;
+    private int guardStage,guardBefore,guardTicks,opacityBefore;
     private void next(){stage++;wait=0;}
     private static void shot(Minecraft mc,String name){net.minecraft.client.Screenshot.grab(mc.gameDirectory,name+".png",mc.gameRenderer.mainRenderTarget(),1,c->{});}
     private static void aim(Minecraft mc,BlockPos p) {
@@ -81,6 +83,46 @@ final class ControllerLiquidsProbe {
         switch(stage) {
             case 1->{
                 aim(mc,base);
+                if(!indicatorShot&&IndicatorProbeState.water>0&&FluidPreview.calculating()){
+                    shot(mc,"08-pending-waterfall");indicatorShot=true;
+                }
+                // Actually obscure/cancel the pending forecast, then let it
+                // restart. A fixed overlay must never leak onto a menu or F1.
+                if(guardStage==0&&indicatorShot&&FluidPreview.calculating()) {
+                    guardBefore=IndicatorProbeState.active;guardStage=1;
+                    mc.gui.setScreen(new net.minecraft.client.gui.screens.Screen(net.minecraft.network.chat.Component.literal("Preview guard")){
+                        int frames;
+                        @Override public boolean isPauseScreen(){return false;}
+                        @Override public void tick(){
+                            require(IndicatorProbeState.active==guardBefore,"Spinner rendered over an open screen");
+                            if(++frames>=4){mc.gui.setScreen(null);guardStage=2;}
+                        }
+                    });
+                    return false;
+                }
+                if(guardStage==2&&FluidPreview.calculating()){
+                    guardBefore=IndicatorProbeState.active;guardTicks=0;guardStage=3;mc.gui.hud.toggle();return false;
+                }
+                if(guardStage==3){
+                    require(IndicatorProbeState.active==guardBefore,"Spinner rendered through F1");
+                    if(++guardTicks>=3){mc.gui.hud.toggle();guardStage=4;}return false;
+                }
+                if(guardStage==4&&FluidPreview.calculating()){
+                    guardBefore=IndicatorProbeState.active;guardTicks=0;guardStage=5;FluidPreview.CONFIG.enabled=false;return false;
+                }
+                if(guardStage==5){
+                    require(IndicatorProbeState.active==guardBefore,"Disabled preview displayed spinner");
+                    if(++guardTicks>=3){FluidPreview.CONFIG.enabled=true;guardStage=6;}return false;
+                }
+                if(guardStage==6&&FluidPreview.calculating()){
+                    guardBefore=IndicatorProbeState.active;guardTicks=0;guardStage=7;
+                    opacityBefore=FluidPreview.CONFIG.opacity;FluidPreview.CONFIG.opacity=0;return false;
+                }
+                if(guardStage==7){
+                    require(IndicatorProbeState.active==guardBefore,"Zero-opacity preview displayed spinner");
+                    if(++guardTicks>=3){FluidPreview.CONFIG.opacity=opacityBefore;guardStage=8;}return false;
+                }
+                if(guardStage<8)return false;
                 if(wait<12||!source.equals(FluidPreview.hover)||!source.equals(FluidPreview.displayHover())
                         ||!present(source)||!floorCovered(foot))return false;
                 require(mc.level.getFluidState(base).isEmpty(),"Preview poured real water");
@@ -148,23 +190,43 @@ final class ControllerLiquidsProbe {
                         ||!FluidPreview.displaySaved().equals(Set.of(source,b)))return false;
                 require(FluidPreview.displayHover()==null,"Saved lava still displayed as a provisional pour");
                 server.execute(()->{var sp=server.getPlayerList().getPlayer(id);
+                    // Approach the saved lava origin from its dry side. The
+                    // newly targetable reaction blocks along the other ray
+                    // are legitimate closer placement supports now.
+                    sp.teleportTo(base.getX()+11.5,base.getY()-DROP,base.getZ()+1.5);
                     sp.setItemInHand(InteractionHand.MAIN_HAND,new ItemStack(Items.WATER_BUCKET));sp.inventoryMenu.broadcastChanges();
                 });next();
             }
             case 8->{
                 aim(mc,Terrain.block(b));
-                if(wait<5||!mc.player.getMainHandItem().is(Items.WATER_BUCKET))return false;
+                if(wait<5||!mc.player.getMainHandItem().is(Items.WATER_BUCKET)
+                        ||Math.abs(mc.player.getX()-base.getX()-11.5)>.5)return false;
                 KeyMapping.click(FluidPreview.keys().get(0).getDefaultKey());next();
             }
             case 9->{
-                if(wait<5)return false;
-                require(FluidPreview.SAVED.equals(Set.of(source,b)),"Adding another liquid silently replaced a saved lava source");
+                aim(mc,Terrain.block(b));
+                if(wait<5||!FluidPreview.SAVED.equals(Set.of(source))||FluidPreview.result.placed().contains(b)||FluidPreview.updating)return false;
+                require(FluidPreview.hover==null&&FluidPreview.displayHover()==null,
+                        "A different bucket on a removed saved coordinate silently re-added that pour");
+                server.execute(()->{var sp=server.getPlayerList().getPlayer(id);
+                    sp.setItemInHand(InteractionHand.MAIN_HAND,new ItemStack(Items.LAVA_BUCKET));sp.inventoryMenu.broadcastChanges();
+                });stage=12;wait=0;
+            }
+            case 12->{
+                aim(mc,Terrain.block(b));
+                if(wait<5||!mc.player.getMainHandItem().is(Items.LAVA_BUCKET))return false;
+                require(FluidPreview.hover==null,"Changing bucket type revived removed source at same coordinate");
+                KeyMapping.click(FluidPreview.keys().get(0).getDefaultKey());stage=13;wait=0;
+            }
+            case 13->{
+                aim(mc,Terrain.block(b));
+                if(wait<5||!FluidPreview.SAVED.equals(Set.of(source,b))||!FluidPreview.displaySaved().equals(Set.of(source,b)))return false;
                 var predicted=FluidPreview.result.liquids().get(b);
                 require(predicted!=null&&predicted.id().equals(LiquidProfile.LAVA_OVERWORLD.id())
-                        ||FluidPreview.result.reactions().containsKey(b),"Duplicate replacement changed the saved liquid identity");
+                        ||FluidPreview.result.reactions().containsKey(b),"Re-add used the wrong liquid identity");
                 server.execute(()->{var sp=server.getPlayerList().getPlayer(id);
                     sp.setItemInHand(InteractionHand.MAIN_HAND,new ItemStack(Items.STICK));sp.inventoryMenu.broadcastChanges();
-                });next();
+                });stage=10;wait=0;
             }
             case 10->{
                 if(wait<7||!mc.player.getMainHandItem().is(Items.STICK))return false;
@@ -181,6 +243,7 @@ final class ControllerLiquidsProbe {
                         "Clear did not reset the mixed display and remembered terrain");
                 FluidPreview.CONFIG.radius=previousRadius;FluidPreview.CONFIG.depth=previousDepth;
                 FluidPreview.invalidate();
+                IndicatorProbeState.report();
                 System.out.println("FLUID CONTROLLER: 60-block visible waterfall and lower spread; actual source hidden below ledge, retained last-seen flow; " 
                         +rapidSamples+" rapid mixed aims ("+sawUpdating+" updating), K/U and liquid identity passed");
                 return true;

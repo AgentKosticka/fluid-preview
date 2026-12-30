@@ -20,7 +20,7 @@ jobs:
         run: |
           sudo apt-get -qq update
           sudo apt-get install -y --no-install-recommends xvfb xauth libgl1-mesa-dri libglx-mesa0 mesa-vulkan-drivers libopenal1 libxi6 libxrandr2 libxcursor1 libxinerama1 libxxf86vm1
-      - name: Compare packaged mod with vanilla water in a local world
+      - name: Compare packaged mod with vanilla liquids in a local world
         if: runner.os == 'Linux'
         shell: bash
         run: |
@@ -28,7 +28,7 @@ jobs:
           loader=$(sed -n 's/^loader_version=//p' gradle.properties)
           version=$(sed -n 's/^mod_version=//p' gradle.properties)
           file="build/libs/fluid-preview-$version+$game"
-          xvfb-run -a python3 scripts/client_smoke.py --minecraft "$game" --loader "$loader" --jar "$file.jar" --probe "$file-probe.jar" --timeout 540 --work-dir "$RUNNER_TEMP/fluid-native-check"
+          xvfb-run -a python3 scripts/client_smoke.py --minecraft "$game" --loader "$loader" --jar "$file.jar" --probe "$file-probe.jar" --timeout 900 --work-dir "$RUNNER_TEMP/fluid-native-check"
       - name: Save native test screenshots and diagnostics
         uses: actions/upload-artifact@v4
         if: always() && runner.os == 'Linux'

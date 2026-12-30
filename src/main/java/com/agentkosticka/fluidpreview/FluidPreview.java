@@ -44,10 +44,16 @@ public final class FluidPreview implements ClientModInitializer {
     static final Path FILE=FabricLoader.getInstance().getConfigDir().resolve("fluid-preview.json");
     static final Settings CONFIG=Settings.load(FILE);
     static final Set<WaterSpread.Pos> SAVED=new LinkedHashSet<>();
-    private record SavedLiquid(Fluid fluid,LiquidProfile profile) {}
+    private record SavedLiquid(Fluid fluid,LiquidProfile profile,WaterSpread.Pos support) {}
+    private record Aim(WaterSpread.Pos pos,WaterSpread.Pos support) {}
     private static final Map<WaterSpread.Pos,SavedLiquid> savedLiquids=new LinkedHashMap<>();
     static WaterSpread.Result result=WaterSpread.Result.EMPTY;
     static WaterSpread.Pos hover;
+    // A removed pour must not turn straight back into the ordinary bucket preview.
+    private static WaterSpread.Pos aimedTarget,suppressedHover,suppressedSupport;
+    private static Vec3 suppressedEye,suppressedDirection;
+    private static WaterSpread.Reaction suppressedReaction;
+    private static ItemStack aimedBucket=ItemStack.EMPTY;
     static List<WaterSpread.Pos> requested=List.of();
     static ForecastSurface.Guide guide;
     static boolean pending,updating,lastSeen,unsupportedHeld;
@@ -60,7 +66,14 @@ public final class FluidPreview implements ClientModInitializer {
     // The survey grows along known fluid paths; this is only an outer visibility
     // guard, not a shallow box around a bucket. No unloaded chunk is requested.
     private static final double MAX_VIEW_DISTANCE=160;
-    private static final int MAX_REMEMBERED=16_000;
+    private static final int MAX_REMEMBERED=16_000,MAX_EXPANDED_REMEMBERED=64_000;
+    private static final int MAX_EXTENSION_ANCHORS=12;
+    private static final RealForecast.Cache realForecasts=new RealForecast.Cache();
+    private static final LinkedHashSet<WaterSpread.Pos> extensionAnchors=new LinkedHashSet<>();
+    private static Set<WaterSpread.Pos> extendedSaved=Set.of();
+    private static int expandedRadius,expandedDepth;
+    private static long nextExtensionCheck;
+        private static boolean reachDirty;
     // Session-local union of cells actually surveyed from a player's real eye.
     // It never reads newly hidden terrain. The result indicates when a cell
     // came from this last-seen snapshot rather than the current viewpoint.
@@ -78,10 +91,7 @@ public final class FluidPreview implements ClientModInitializer {
         }
     }
     private record Completed(Plan plan,WaterSpread.Result result,long finishedTick,boolean lastSeen) {}
-    private static final class SurveyMemory {
-        boolean reused;
-    }
-    private record Job(Plan plan,WaterSpread survey,SurveyMemory memory) {}
+    private record Job(Plan plan,RealForecast.Job survey) {}
     private static Completed baseline,displayed;
     private static Job job;
 
@@ -89,6 +99,7 @@ public final class FluidPreview implements ClientModInitializer {
         var group=KeyMapping.Category.register(Identifier.fromNamespaceAndPath("fluid-preview","main"));
         add=key("add",InputConstants.KEY_K,group);clear=key("clear",InputConstants.KEY_U,group);
         ForecastHud.register();
+        PlanningIndicator.register();
         ClientTickEvents.END_CLIENT_TICK.register(FluidPreview::tick);
     }
     private static KeyMapping key(String id,int defaultKey,KeyMapping.Category group) {
@@ -97,14 +108,17 @@ public final class FluidPreview implements ClientModInitializer {
     static List<KeyMapping> keys() { return List.of(add,clear); }
     static Set<WaterSpread.Pos> displaySaved() {return shownSaved;}
     static WaterSpread.Pos displayHover() {
-        return displayed==null||displayed.plan.aimed==null?null:displayed.plan.aimed.pos();
+        if(displayed==null||displayed.plan.aimed==null)return null;
+        var pos=displayed.plan.aimed.pos();
+        return Objects.equals(pos,suppressedHover)?null:pos;
     }
     private static void show(Completed complete) {
-        if(displayed!=complete) {
-            var positions=new LinkedHashSet<WaterSpread.Pos>();
-            if(complete!=null)for(var pour:complete.plan.saved)positions.add(pour.pos());
-            shownSaved=Set.copyOf(positions);
-        }
+        // Old geometry may remain visible during a recalculation, but a
+        // removed source must immediately lose its saved/aimed marker.
+        var positions=new LinkedHashSet<WaterSpread.Pos>();
+        if(complete!=null)for(var pour:complete.plan.saved)
+            if(SAVED.contains(pour.pos()))positions.add(pour.pos());
+        shownSaved=Set.copyOf(positions);
         displayed=complete;
         lastSeen=complete!=null&&complete.lastSeen;
         var replacement=complete==null?WaterSpread.Result.EMPTY:complete.result;
@@ -119,7 +133,7 @@ public final class FluidPreview implements ClientModInitializer {
         job=null;pending=false;updating=false;unsupportedHeld=false;show(null);
     }
     static void invalidate() {
-        baseline=null;
+        baseline=null;realForecasts.clear();resetExtensions();
         if(SAVED.isEmpty())remembered.clear();
         // Config changes invalidate physics and geometry, not the actual
         // observations in a saved world session. Water renewal is recalculated
@@ -127,16 +141,25 @@ public final class FluidPreview implements ClientModInitializer {
         hide();
     }
     static void reset() {
-        SAVED.clear();savedLiquids.clear();hover=null;requested=List.of();invalidate();
+        SAVED.clear();savedLiquids.clear();hover=null;aimedTarget=null;clearSuppression();aimedBucket=ItemStack.EMPTY;requested=List.of();invalidate();
+    }
+    private static void clearSuppression() {
+        suppressedHover=null;suppressedSupport=null;suppressedEye=null;suppressedDirection=null;suppressedReaction=null;
+    }
+    private static boolean holdingSuppressionRay(Minecraft mc) {
+        return suppressedEye!=null&&suppressedDirection!=null
+                &&mc.player.getEyePosition().distanceToSqr(suppressedEye)<.0225
+                &&mc.player.getViewVector(1).dot(suppressedDirection)>.9998;
     }
     private static void remember(WaterSpread.Pos pos,WaterSpread.Cell cell) {
+        realForecasts.observe(pos,cell);
         if(cell.uncertain()) {
             // We have a newer visible observation, even if its custom fluid or
             // interaction is unsupported. Do not retain a formerly known cell.
             remembered.remove(pos);return;
         }
         remembered.put(pos,cell);
-        if(remembered.size()>MAX_REMEMBERED) {
+        if(remembered.size()>(extensionAnchors.isEmpty()?MAX_REMEMBERED:MAX_EXPANDED_REMEMBERED)) {
             var it=remembered.keySet().iterator();
             while(it.hasNext()) {
                 if(!SAVED.contains(it.next())) {it.remove();break;}
@@ -168,44 +191,144 @@ public final class FluidPreview implements ClientModInitializer {
             var current=LiquidRegistry.profile(stored.fluid,level,CONFIG.renewable,CONFIG.renewableLava);
             // Profiles have already been validated when saved; re-read their
             // dimension/config parameters after a settings change.
-            if(current!=null)pours.add(new WaterSpread.Pour(pos,current));
+            if(current!=null)pours.add(new WaterSpread.Pour(pos,current,stored.support));
         }
         return List.copyOf(pours);
     }
     private static boolean legalWater(Minecraft mc,WaterSpread.Pos pos,LiquidProfile profile) {
         return !water(profile)||!mc.level.environmentAttributes().getValue(EnvironmentAttributes.WATER_EVAPORATES,Terrain.block(pos));
     }
+    private static WaterSpread.Pos scopeCentre(WaterSpread.Pos p) {
+        return new WaterSpread.Pos(Math.floorDiv(p.x(),4)*4+2,Math.floorDiv(p.y(),4)*4+2,Math.floorDiv(p.z(),4)*4+2);
+    }
+    private static void resetExtensions() {
+        extensionAnchors.clear();extendedSaved=Set.of();expandedRadius=expandedDepth=0;
+        nextExtensionCheck=0;reachDirty=false;
+    }
+    static int extensionCount(){return extensionAnchors.size();}
+    static long realBaselineBuilds(){return realForecasts.builds();}
+    private static int refreshDelay(Completed complete) {
+        if(complete==null)return 10;
+        int cells=complete.result.surface().size()+complete.result.oldSurface().size();
+        return Math.clamp(10+cells/256,10,80);
+    }
+    private static void checkFocusedEdit(Minecraft mc) {
+        if(job!=null||remembered.isEmpty()||tickNumber%4!=0
+                ||!(mc.hitResult instanceof BlockHitResult hit))return;
+        var terrain=new Terrain(mc.level,mc.player,CONFIG.renewable,CONFIG.renewableLava);
+        var p=new WaterSpread.Pos(hit.getBlockPos().getX(),hit.getBlockPos().getY(),hit.getBlockPos().getZ());
+        var positions=new ArrayList<WaterSpread.Pos>();positions.add(p);
+        for(var direction:WaterSpread.Step.values())positions.add(p.step(direction));
+        long deadline=System.nanoTime()+SURVEY_SLICE_NS;
+        for(var candidate:positions){
+            var old=remembered.get(candidate);
+            if(old!=null){
+                var seen=terrain.sample(candidate);
+                if(seen.observed()&&!old.equals(seen.cell())){
+                    remember(candidate,seen.cell());reachDirty=true;
+                }
+            }
+            if(System.nanoTime()>=deadline)return;
+        }
+    }
+    private static void considerExtension(Minecraft mc) {
+        if(!SAVED.containsAll(extendedSaved)){
+            resetExtensions();realForecasts.clear();reachDirty=true;job=null;
+        }
+        if(SAVED.isEmpty()||displayed==null||!displaySaved().equals(SAVED)||job!=null
+                ||result.frontier().isEmpty()&&result.uncertainEdges().isEmpty()
+                ||tickNumber<nextExtensionCheck)return;
+        nextExtensionCheck=tickNumber+10;
+        var eye=mc.player.getEyePosition();var direction=mc.player.getViewVector(1);
+        // Select a handful of nearby/aimed frontier cells first. Merely being
+        // inside a larger arbitrary box never authorizes a hidden-terrain read.
+        var candidates=new ArrayList<Map.Entry<WaterSpread.Pos,Double>>();
+        var edges=new LinkedHashSet<>(result.frontier());edges.addAll(result.uncertainEdges());
+        for(var p:edges) {
+            boolean geometry=result.frontier().contains(p)&&extensionAnchors.size()<MAX_EXTENSION_ANCHORS;
+            if(geometry)for(var a:extensionAnchors)if(Math.abs(a.x()-p.x())+Math.abs(a.y()-p.y())+Math.abs(a.z()-p.z())<8){geometry=false;break;}
+            if(!geometry&&!result.uncertainEdges().contains(p))continue;
+            Vec3 delta=Vec3.atCenterOf(Terrain.block(p)).subtract(eye);
+            double distance=delta.lengthSqr();
+            if(distance>96*96||distance>24*24&&delta.normalize().dot(direction)<.96)continue;
+            int index=0;
+            while(index<candidates.size()&&candidates.get(index).getValue()<=distance)index++;
+            if(index<4){
+                candidates.add(index,Map.entry(p,distance));
+                if(candidates.size()>4)candidates.removeLast();
+            }
+        }
+        if(candidates.isEmpty())return;
+        var terrain=new Terrain(mc.level,mc.player,CONFIG.renewable,CONFIG.renewableLava);
+        long deadline=System.nanoTime()+SURVEY_SLICE_NS;
+        for(var choice:candidates) {
+            var p=choice.getKey();var observed=terrain.sample(p);
+            if(!observed.observed()||observed.cell().uncertain())continue;
+            remember(p,observed.cell());
+            boolean geometry=result.frontier().contains(p)&&extensionAnchors.size()<MAX_EXTENSION_ANCHORS;
+            if(geometry)for(var a:extensionAnchors)if(Math.abs(a.x()-p.x())+Math.abs(a.y()-p.y())+Math.abs(a.z()-p.z())<8){geometry=false;break;}
+            if(geometry){
+                // The new anchor shifts the domain downstream; unlike merely
+                // increasing the old source's reach this can follow a long river.
+                extensionAnchors.add(p);extendedSaved=Set.copyOf(SAVED);
+                expandedRadius=Math.min(64,Math.max(CONFIG.radius*2,expandedRadius+8));
+                expandedDepth=Math.min(256,Math.max(CONFIG.depth*2,expandedDepth+48));
+                reachDirty=true;realForecasts.clear();
+                return;
+            }
+            // An occlusion edge alone shouldn't raise the reach caps. It
+            // warrants fresh work only when approaching it reveals new data.
+            for(var side:WaterSpread.Step.values()) {
+                var n=p.step(side);var prior=remembered.get(n);var seen=terrain.sample(n);
+                if(seen.observed()&&!seen.cell().uncertain()&&(prior==null||!prior.equals(seen.cell()))){
+                    remember(n,seen.cell());reachDirty=true;realForecasts.clear();return;
+                }
+                if(System.nanoTime()>=deadline)return;
+            }
+            if(System.nanoTime()>=deadline)return;
+        }
+    }
     private static Job survey(Minecraft mc,Plan plan) {
-        var level=mc.level;
-        var terrain=new Terrain(level,mc.player,CONFIG.renewable,CONFIG.renewableLava);
-        var pours=plan.pours();
-        var climates=new LinkedHashMap<WaterSpread.Pos,LiquidProfile>();
-        for(var pour:pours)climates.put(pour.pos(),pour.liquid());
-        var memory=new SurveyMemory();
-        var solver=WaterSpread.multi(p->{
+        var terrain=new Terrain(mc.level,mc.player,CONFIG.renewable,CONFIG.renewableLava);
+        var anchors=new LinkedHashSet<WaterSpread.Pos>();
+        for(var pour:plan.saved)anchors.add(pour.pos());
+        anchors.addAll(extensionAnchors);
+        // Nearby aim positions share the same actual baseline. A saved-only
+        // job also reserves the currently aimed region, so subsequent hover
+        // calculations can reuse the work already started.
+        var focus=plan.aimed==null?hover:plan.aimed.pos();
+        if(focus!=null)anchors.add(scopeCentre(focus));
+        if(anchors.isEmpty())for(var pour:plan.pours())anchors.add(pour.pos());
+        boolean expanded=!extensionAnchors.isEmpty();
+        var scope=new RealForecast.Scope(List.copyOf(anchors),
+                Math.min(expanded?64:32,Math.max(CONFIG.radius,expandedRadius)+3),
+                Math.min(expanded?256:128,Math.max(CONFIG.depth,expandedDepth)+3),
+                CONFIG.renewable,CONFIG.renewableLava,expanded,!plan.saved.isEmpty());
+        RealForecast.Observer observer=p->{
             var eye=mc.player.getEyePosition();
             if(eye.distanceToSqr(Vec3.atCenterOf(Terrain.block(p)))<=MAX_VIEW_DISTANCE*MAX_VIEW_DISTANCE) {
                 var sample=terrain.sample(p);
                 if(sample.observed()) {
-                    var cell=sample.cell();
-                    remember(p,cell);
-                    var planned=climates.get(p);
-                    if(!cell.uncertain()&&planned!=null&&water(planned)
-                            &&level.environmentAttributes().getValue(EnvironmentAttributes.WATER_EVAPORATES,Terrain.block(p)))
-                        return WaterSpread.Cell.of(WaterSpread.Type.UNKNOWN);
-                    return cell;
+                    remember(p,sample.cell());
+                    return new RealForecast.Observation(sample.cell(),false);
                 }
             }
-            if(!plan.saved.isEmpty()) {
+            if(scope.allowRemembered()) {
                 var old=remembered.get(p);
-                if(old!=null) {
-                    memory.reused=true;
-                    return currentRules(old);
-                }
+                if(old!=null)return new RealForecast.Observation(currentRules(old),true);
             }
-            return WaterSpread.Cell.of(WaterSpread.Type.UNKNOWN);
-        },pours,CONFIG.radius,CONFIG.depth,CONFIG.renewable);
-        return new Job(plan,solver,memory);
+            return new RealForecast.Observation(WaterSpread.Cell.of(WaterSpread.Type.UNKNOWN),false);
+        };
+        var solver=new RealForecast.Job(realForecasts,scope,mc.player,plan.pours(),observer,()->{
+            var seeds=new ArrayList<WaterSpread.Pos>();
+            for(var entry:remembered.entrySet())if(!entry.getValue().uncertain()&&entry.getValue().water()>0&&scope.contains(entry.getKey()))
+                seeds.add(entry.getKey());
+            return seeds;
+        },()->tickNumber,()->{
+            var eye=mc.player.getEyePosition();
+            return new RealForecast.Eye(eye.x,eye.y,eye.z);
+        });
+        return new Job(plan,solver);
     }
     private static boolean same(Completed complete,Plan plan) {
         return complete!=null&&complete.plan.equals(plan);
@@ -218,11 +341,11 @@ public final class FluidPreview implements ClientModInitializer {
         boolean cleared=false;
         if(clearClick&&mc.gui.screen()==null) {
             if(conflicts(mc,clear))say(mc,"key_conflict");
-            else {SAVED.clear();savedLiquids.clear();invalidate();cleared=true;}
+            else {SAVED.clear();savedLiquids.clear();clearSuppression();invalidate();cleared=true;}
         }
         if(mc.player.isSpectator()||!CONFIG.enabled
                 ||mc.gui.screen()!=null||mc.gui.hud.isHidden()||CONFIG.opacity==0) {
-            hover=null;requested=List.of();hide();return;
+            hover=null;aimedTarget=null;aimedBucket=ItemStack.EMPTY;requested=List.of();hide();return;
         }
 
         var stack=bucket(mc);
@@ -236,22 +359,49 @@ public final class FluidPreview implements ClientModInitializer {
             var eye=mc.player.getEyePosition();var end=hit.getLocation();
             if(!Sightline.loaded(eye.x,eye.z,end.x,end.z,(x,z)->mc.level.hasChunkAt(x<<4,z<<4)))hit=null;
         }
-        var target=profile==null?null:target(mc,hit,stack,liquid);
-        if(target!=null&&!legalWater(mc,target,profile))target=null;
+        Aim aim=null;
+        if(profile!=null) {
+            var virtual=virtualSupport(mc,pick,stack,liquid);
+            if(virtual!=null)aim=virtual;
+            else {
+                var occupied=hit==null?null:Terrain.pos(hit.getBlockPos());
+                if(occupied!=null&&SAVED.contains(occupied)&&
+                        (result.blockedSources().contains(occupied)||result.unknownSources().contains(occupied)))
+                    aim=new Aim(occupied,null);
+                else {
+                    var real=target(mc,hit,stack,liquid);
+                    if(real!=null)aim=new Aim(real,null);
+                }
+            }
+        }
+        var target=aim==null?null:aim.pos;
+        if(target!=null&&!SAVED.contains(target)&&!legalWater(mc,target,profile)){target=null;aim=null;}
+        if(suppressedHover!=null&&!Objects.equals(target,suppressedHover)) {
+            // A virtual face can briefly cease to resolve while the saved
+            // plan settles again. That is not an aim change by the player.
+            if(profile!=null&&holdingSuppressionRay(mc)){aim=null;target=null;}
+            else clearSuppression();
+        }
+        aimedTarget=target;
         if(addClick&&!cleared) {
             if(conflicts(mc,add))say(mc,"key_conflict");
             else if(unsupportedHeld)say(mc,"unsupported_liquid");
             else if(target==null)say(mc,"no_target");
             else if(SAVED.contains(target)) {
-                var old=savedLiquids.get(target);
-                say(mc,old!=null&&!old.profile.id().equals(profile.id())?"different_liquid":"duplicate");
+                SAVED.remove(target);savedLiquids.remove(target);
+                suppressedHover=target;suppressedSupport=aim.support;
+                suppressedReaction=suppressedSupport==null?null:result.reactions().get(suppressedSupport);
+                suppressedEye=mc.player.getEyePosition();suppressedDirection=mc.player.getViewVector(1);
+                job=null;
+                show(displayed);
+                if(!CONFIG.summary||SAVED.isEmpty())say(mc,"removed");
             }
             else if(SAVED.size()>=WaterSpread.MAX_SOURCES)say(mc,"limit");
             else {
                 var inspected=new Terrain(mc.level,mc.player,CONFIG.renewable,CONFIG.renewableLava).sample(target);
                 if(!inspected.observed()||inspected.cell().uncertain())say(mc,"no_target");
                 else {
-                    SAVED.add(target);savedLiquids.put(target,new SavedLiquid(liquid,profile));
+                    SAVED.add(target);savedLiquids.put(target,new SavedLiquid(liquid,profile,aim.support));clearSuppression();
                     // A newly saved origin is already an actual observation.
                     // Preserve it even if the player immediately turns away
                     // before a multi-source solver has time to reach that seed.
@@ -269,9 +419,10 @@ public final class FluidPreview implements ClientModInitializer {
                 }
             }
         }
-        hover=target==null||SAVED.contains(target)||SAVED.size()>=WaterSpread.MAX_SOURCES?null:target;
+        hover=target==null||Objects.equals(target,suppressedHover)||SAVED.contains(target)||SAVED.size()>=WaterSpread.MAX_SOURCES?null:target;
+        aimedBucket=hover==null?ItemStack.EMPTY:stack;
         var basePlan=new Plan(savedPours(mc.level),null);
-        var wanted=hover==null?basePlan:new Plan(basePlan.saved,new WaterSpread.Pour(hover,profile));
+        var wanted=hover==null?basePlan:new Plan(basePlan.saved,new WaterSpread.Pour(hover,profile,aim.support));
         requested=wanted.pours().stream().map(WaterSpread.Pour::pos).toList();
         if(requested.isEmpty()) {
             boolean unsupported=unsupportedHeld;
@@ -279,6 +430,8 @@ public final class FluidPreview implements ClientModInitializer {
             unsupportedHeld=unsupported;return;
         }
 
+        checkFocusedEdit(mc);
+        considerExtension(mc);
         // A hover survey for an old aim can never be published. A saved-only
         // survey, however, keeps progressing while the cursor continually moves.
         if(job!=null&&!job.plan.equals(wanted)&&!job.plan.equals(basePlan))job=null;
@@ -292,19 +445,20 @@ public final class FluidPreview implements ClientModInitializer {
         }
         if(job==null) {
             boolean hasSaved=!basePlan.saved.isEmpty();
-            if(hasSaved&&!same(baseline,basePlan))job=survey(mc,basePlan);
+            if(reachDirty){job=survey(mc,hasSaved?basePlan:wanted);reachDirty=false;}
+            else if(hasSaved&&!same(baseline,basePlan))job=survey(mc,basePlan);
             else if(wanted.aimed==null) {
-                if(!same(baseline,basePlan)||tickNumber-baseline.finishedTick>=10)job=survey(mc,basePlan);
-            } else if(hasSaved&&tickNumber-baseline.finishedTick>=30) {
+                if(!same(baseline,basePlan)||tickNumber-baseline.finishedTick>=refreshDelay(baseline))job=survey(mc,basePlan);
+            } else if(hasSaved&&tickNumber-baseline.finishedTick>=Math.max(30,refreshDelay(baseline)*2)) {
                 // A continually moving aim must not starve the saved baseline.
                 // Keep any completed combined overlay while refreshing it.
                 job=survey(mc,basePlan);
-            } else if(!same(displayed,wanted)||tickNumber-displayed.finishedTick>=10)job=survey(mc,wanted);
+            } else if(!same(displayed,wanted)||tickNumber-displayed.finishedTick>=refreshDelay(displayed))job=survey(mc,wanted);
         }
         if(job!=null) {
             var done=job.survey.advance(System.nanoTime()+SURVEY_SLICE_NS);
             if(done!=null) {
-                var complete=new Completed(job.plan,done,tickNumber,job.memory.reused);
+                var complete=new Completed(job.plan,done,tickNumber,job.survey.lastSeen());
                 boolean savedOnly=job.plan.aimed==null;
                 job=null;
                 if(savedOnly) {
@@ -319,6 +473,12 @@ public final class FluidPreview implements ClientModInitializer {
         updating=!same(displayed,wanted);
         inspect(mc);
     }
+    static boolean calculating() {
+        // There can be a one-tick gap between finishing a saved-only survey
+        // and starting the requested combined forecast.
+        return !requested.isEmpty()&&(pending||updating);
+    }
+    static ItemStack calculatingBucket() {return aimedBucket;}
     private static void inspect(Minecraft mc) {
         if (displaySaved().isEmpty() || !CONFIG.directions || result.wet().isEmpty()) {
             guide=null; inspectedCell=null; inspectedResult=null; return;
@@ -372,6 +532,48 @@ public final class FluidPreview implements ClientModInitializer {
                 || state.is(Blocks.DECORATED_POT) || state.getBlock() instanceof net.minecraft.world.level.block.FlowerPotBlock pot && pot.getPotted()!=Blocks.AIR
                 || state.is(Blocks.RESPAWN_ANCHOR) && state.getValue(net.minecraft.world.level.block.RespawnAnchorBlock.CHARGE)>0;
     }
+    /**
+     * A reaction established by settled real liquids or earlier saved pours
+     * is a valid construction prerequisite. An ordinary moving hover cannot
+     * create a support that disappears as soon as the player aims at it.
+     * The same block-ray hit used by real bucket placement wins any tie.
+     */
+    private static Aim virtualSupport(Minecraft mc,HitResult real,ItemStack stack,Fluid fluid) {
+        if(mc.hitResult!=null&&mc.hitResult.getType()==HitResult.Type.ENTITY
+                ||mc.player.getCooldowns().isOnCooldown(stack))return null;
+        boolean current=same(baseline,new Plan(savedPours(mc.level),null));
+        var solids=new LinkedHashMap<WaterSpread.Pos,WaterSpread.Reaction>();
+        // Real baseline reactions do not depend on the previously aimed pour.
+        for(var entry:result.baselineReactions().entrySet())
+            if(result.reactions().get(entry.getKey())==entry.getValue())solids.put(entry.getKey(),entry.getValue());
+        if(current)for(var entry:baseline.result.reactions().entrySet())
+            if(result.reactions().get(entry.getKey())==entry.getValue())solids.put(entry.getKey(),entry.getValue());
+        // Retain only the just-removed support on an unchanged ray. The
+        // engine will validate that prerequisite again if K restores it,
+        // even if the last saved pour left no displayed overlay.
+        boolean restoring=suppressedSupport!=null&&suppressedReaction!=null&&holdingSuppressionRay(mc);
+        if(restoring)solids.putIfAbsent(suppressedSupport,suppressedReaction);
+        if(solids.isEmpty())return null;
+        var eye=mc.player.getEyePosition();var direction=mc.player.getViewVector(1);
+        double reach=mc.player.blockInteractionRange();
+        if(real.getType()!=HitResult.Type.MISS)reach=Math.min(reach,eye.distanceTo(real.getLocation()));
+        var virtual=VirtualSolidHit.nearest(solids,eye.x,eye.y,eye.z,direction.x,direction.y,direction.z,reach,
+                (x,z)->mc.level.hasChunkAt(x<<4,z<<4));
+        if(virtual==null)return null;
+        var support=Terrain.block(virtual.pos());
+        var face=net.minecraft.core.Direction.valueOf(virtual.face().name());
+        var adjacent=support.relative(face);
+        var pos=Terrain.pos(adjacent);
+        // Only the just-removed pour can be toggled back while the updated
+        // saved-only forecast is pending; no new support is inferred.
+        boolean natural=result.baselineReactions().get(virtual.pos())==solids.get(virtual.pos());
+        if(!current&&!natural&&!pos.equals(suppressedHover))return null;
+        if(solids.containsKey(pos)||!mc.level.hasChunkAt(adjacent)||!mc.level.isInsideBuildHeight(adjacent)
+                ||!mc.level.mayInteract(mc.player,support)||!mc.player.mayUseItemAt(adjacent,face,stack))return new Aim(null,virtual.pos());
+        var next=mc.level.getBlockState(adjacent);
+        if(!(next.isAir()||LiquidRegistry.canReplaceWithFluid(next,fluid)||LiquidRegistry.canContain(mc.level,adjacent,next,fluid)))return new Aim(null,virtual.pos());
+        return new Aim(pos,virtual.pos());
+    }
     private static WaterSpread.Pos target(Minecraft mc,BlockHitResult hit,ItemStack stack,Fluid fluid) {
         if (hit==null || mc.hitResult!=null && mc.hitResult.getType()==HitResult.Type.ENTITY) return null;
         var p=hit.getBlockPos();
@@ -397,7 +599,10 @@ public final class FluidPreview implements ClientModInitializer {
         if(!CONFIG.hints)return List.of();
         var hints=new java.util.ArrayList<Component>();
         if(add.isUnbound()||conflicts(mc,add))hints.add(Component.translatable("fluid-preview.hud.bind_add"));
-        else if(hover!=null&&SAVED.size()<WaterSpread.MAX_SOURCES)hints.add(Component.translatable("fluid-preview.hud.add_key",add.getTranslatedKeyMessage()));
+        else if(aimedTarget!=null&&SAVED.contains(aimedTarget))
+            hints.add(Component.translatable("fluid-preview.hud.remove_key",add.getTranslatedKeyMessage()));
+        else if(aimedTarget!=null&&SAVED.size()<WaterSpread.MAX_SOURCES)
+            hints.add(Component.translatable("fluid-preview.hud.add_key",add.getTranslatedKeyMessage()));
         if(clear.isUnbound()||conflicts(mc,clear))hints.add(Component.translatable("fluid-preview.hud.bind_clear"));
         else if(!SAVED.isEmpty())hints.add(Component.translatable("fluid-preview.hud.clear_key",clear.getTranslatedKeyMessage()));
         return hints;

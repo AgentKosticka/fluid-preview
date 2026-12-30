@@ -28,7 +28,7 @@ final class ForecastHud {
     private static Panel panel;
     private static java.lang.ref.WeakReference<net.minecraft.client.multiplayer.ClientLevel> level=new java.lang.ref.WeakReference<>(null);
     private static long tick=Long.MIN_VALUE;
-    private static int layoutWidth,wet,changed;
+    private static int layoutWidth,wet,changed,natural;
     private static boolean waterPresent,lavaPresent,customPresent;
     private static final EnumMap<WaterSpread.Reaction,Integer> reactions=new EnumMap<>(WaterSpread.Reaction.class);
     static void register() {
@@ -70,7 +70,18 @@ final class ForecastHud {
             if(level.get()!=mc.level)level=new java.lang.ref.WeakReference<>(mc.level);
             tick=now;layoutWidth=g.guiWidth();laidOut=r;
             if(last!=r){
-                last=r;wet=changed=0;
+                last=r;wet=changed=natural=0;
+                // The baseline describes naturally spreading or receding real
+                // liquids separately from the hypothetical pours.
+                for(var entry:r.oldSurface().entrySet()) {
+                    var pos=entry.getKey();
+                    if(!java.util.Objects.equals(entry.getValue(),r.baselineSurface().get(pos))||
+                        !ForecastSurface.sameFamily(r.oldLiquids().get(pos),r.baselineLiquids().get(pos))||
+                        r.baselineReactions().containsKey(pos))natural++;
+                }
+                for(var pos:r.baselineSurface().keySet())if(!r.oldSurface().containsKey(pos))natural++;
+                for(var pos:r.baselineReactions().keySet())
+                    if(!r.oldSurface().containsKey(pos)&&!r.baselineSurface().containsKey(pos))natural++;
                 for(var cell:r.wet().values())if(!cell.wasWet())wet++;else if(cell.changed())changed++;
                 waterPresent=lavaPresent=customPresent=false;
                 for(var liquid:r.liquids().values())switch(liquid.id()){
@@ -90,6 +101,7 @@ final class ForecastHud {
             else {
                 if(wet>0)info.add(t("new",wet));
                 if(changed>0)info.add(t("changed",changed));
+                if(natural>0)info.add(t("natural",natural));
                 if(!r.drained().isEmpty())info.add(t("dries",r.drained().size()));
                 for(var type:WaterSpread.Reaction.values()) {
                     int count=reactions.getOrDefault(type,0);

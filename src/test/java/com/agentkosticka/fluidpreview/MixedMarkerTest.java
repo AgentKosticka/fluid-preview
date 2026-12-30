@@ -42,7 +42,7 @@ class MixedMarkerTest {
     }
     private static Captured emit(Settings settings) {
         var out=new Captured();
-        for(var tile:PreviewRenderer.mesh(forecast(),Set.of(W,L),settings))tile.drawing().emit(out,1);
+        for(var tile:PreviewRenderer.mesh(forecast(),Set.of(W,L),null,settings))tile.drawing().emit(out,1);
         return out;
     }
     @Test void visibleMaterialAndFireMarkersUseDistinctGlyphsAndLiquidTints() {

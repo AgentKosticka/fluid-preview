@@ -20,6 +20,7 @@ public final class PreviewRenderer {
     record Tile(AABB bounds,Gizmo drawing) {}
     private static Result cached;
     private static Set<Pos> cachedSaved=Set.of();
+    private static Pos cachedAimed;
     private record Style(int opacity,boolean washout,boolean directions,boolean boundaries) {}
     private static Style cachedStyle;
     private static List<Tile> mesh=List.of(),guideMesh=List.of();
@@ -36,10 +37,10 @@ public final class PreviewRenderer {
     }
     public static void draw(Frustum frustum) {
         var r=FluidPreview.result;var config=FluidPreview.CONFIG;
-        var shownSaved=FluidPreview.displaySaved();
+        var shownSaved=FluidPreview.displaySaved();var aimed=FluidPreview.displayHover();
         var style=new Style(config.opacity,config.washout,config.directions,config.boundaries);
-        if(cached!=r||!cachedSaved.equals(shownSaved)||!style.equals(cachedStyle)) {
-            cached=r;cachedSaved=Set.copyOf(shownSaved);cachedStyle=style;mesh=mesh(r,cachedSaved,config);
+        if(cached!=r||!cachedSaved.equals(shownSaved)||!java.util.Objects.equals(cachedAimed,aimed)||!style.equals(cachedStyle)) {
+            cached=r;cachedSaved=Set.copyOf(shownSaved);cachedAimed=aimed;cachedStyle=style;mesh=mesh(r,cachedSaved,aimed,config);
         }
         var mc=Minecraft.getInstance();
         if(mc.level==null||mc.player==null)return;
@@ -103,7 +104,7 @@ public final class PreviewRenderer {
         }
         return List.copyOf(built);
     }
-    static List<Tile> mesh(Result r,Set<Pos> saved,Settings settings) {
+    static List<Tile> mesh(Result r,Set<Pos> saved,Pos aimed,Settings settings) {
         int a=settings.opacity*255/100;
         var tiles=new ArrayList<Tile>();
         var cautions=new java.util.ArrayList<>(r.uncertainEdges());
@@ -121,7 +122,11 @@ public final class PreviewRenderer {
             boolean seed=r.placed().contains(p),noop=seed && w.before()==SOURCE && !w.changed(),risk=w.atRisk() && settings.washout;
             boolean uncertain=settings.boundaries && marked.contains(p);
             var palette=palette(w.liquid(),w.wasWet());
-            int fill=color(palette.fill,a),edge=color(palette.edge,Math.min(255,2*a));
+            boolean naturalOnly=!seed&&!w.turned()
+                    &&r.baselineSurface().getOrDefault(p,0)==w.code()
+                    &&ForecastSurface.sameFamily(r.baselineLiquids().get(p),w.liquid());
+            int cellAlpha=naturalOnly?a*2/3:a;
+            int fill=color(palette.fill,cellAlpha),edge=color(palette.edge,Math.min(255,2*cellAlpha));
             Vec3[] top={surfaceAt(r,p,0,0,.012),surfaceAt(r,p,0,1,.012),surfaceAt(r,p,1,1,.012),surfaceAt(r,p,1,0,.012)};
             Vec3[] floor={new Vec3(p.x(),p.y()+.004,p.z()),new Vec3(p.x(),p.y()+.004,p.z()+1),
                 new Vec3(p.x()+1,p.y()+.004,p.z()+1),new Vec3(p.x()+1,p.y()+.004,p.z())};
@@ -132,14 +137,14 @@ public final class PreviewRenderer {
             }
             boolean cap=!ForecastSurface.sameFluid(r,p,p.step(Step.UP));
             var lines=new ArrayList<Stroke>(); int ink=color(palette.ink,Math.min(255,2*a));
-            if(seed) {
+            if(seed&&(saved.contains(p)||p.equals(aimed))) {
                 int sourceInk=saved.contains(p)?color(0xffffff,Math.min(255,3*a)):ink;
                 diamond(r,p,.30,sourceInk,2.4f,lines);
                 // Inner diamond is a saved pour; the single outline belongs to
                 // the bucket's current aim and moves with it.
                 if(saved.contains(p))diamond(r,p,.13,sourceInk,1.8f,lines);
             }
-            else if(w.code()==SOURCE && w.before()!=SOURCE) diamond(r,p,.13,edge,1.8f,lines);
+            else if(!seed && w.code()==SOURCE && w.before()!=SOURCE) diamond(r,p,.13,edge,1.8f,lines);
             if(risk) {
                 lines.add(stroke(r,p,.23,.23,.77,.77,color(RED,Math.min(255,3*a)),2.5f));
                 lines.add(stroke(r,p,.77,.23,.23,.77,color(RED,Math.min(255,3*a)),2.5f));
