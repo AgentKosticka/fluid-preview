@@ -15,7 +15,7 @@
   "fluid-preview.config.boundaries": "Mark uncertain flow",
   "fluid-preview.config.boundaries.tip": "An amber corner marks a route cut short by an obstruction, another fluid or the survey range.",
   "fluid-preview.config.radius": "Horizontal range (blocks)",
-  "fluid-preview.config.depth": "Drop depth (blocks)",
+  "fluid-preview.config.depth": "Vertical reach (blocks)",
   "fluid-preview.config.controls.tip": "Pin the pour, then hold Shift and press the pin key to test a barrier. Press the pin key alone to clear the plan. A separate barrier key is optional.",
   "fluid-preview.config.summary": "Show forecast summary",
   "fluid-preview.config.renewable": "Allow renewable sources",
@@ -45,5 +45,7 @@
   "fluid-preview.config.hints": "Brief control hints",
   "fluid-preview.notice.key_conflict": "That key is also bound to another action. Change it in Controls.",
   "fluid-preview.hud.trace.bank": "Current meets a bank",
-  "fluid-preview.hud.trace.dry": "Water ends here"
+  "fluid-preview.hud.trace.dry": "Water ends here",
+  "fluid-preview.hud.aim_trace": "Aim at water to trace",
+  "fluid-preview.hud.unconfirmed": "Protection unconfirmed"
 }

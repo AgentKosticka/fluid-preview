@@ -15,7 +15,7 @@
   "fluid-preview.config.boundaries": "Označit nejistý průběh toku",
   "fluid-preview.config.boundaries.tip": "Oranžový roh označuje místo, kde výpočet narazil na překážku ve výhledu, jinou kapalinu nebo hranici dosahu.",
   "fluid-preview.config.radius": "Vodorovný dosah (bloky)",
-  "fluid-preview.config.depth": "Hloubka poklesu (bloky)",
+  "fluid-preview.config.depth": "Svislý dosah (bloky)",
   "fluid-preview.config.controls.tip": "Připni zdroj. Se Shiftem stejná klávesa přidá nebo odebere hráz, bez Shiftu plán zruší. Pro hráz můžeš nastavit i vlastní klávesu.",
   "fluid-preview.config.summary": "Zobrazovat výsledek náhledu",
   "fluid-preview.config.renewable": "Povolit obnovitelné zdroje",
@@ -45,5 +45,7 @@
   "fluid-preview.config.hints": "Krátká nápověda ke klávesám",
   "fluid-preview.notice.key_conflict": "Tuto klávesu používá i jiná akce. Změň ji v ovládání.",
   "fluid-preview.hud.trace.bank": "Proud končí u břehu",
-  "fluid-preview.hud.trace.dry": "Zde voda končí"
+  "fluid-preview.hud.trace.dry": "Zde voda končí",
+  "fluid-preview.hud.aim_trace": "Zaměř vodu a sleduj proud",
+  "fluid-preview.hud.unconfirmed": "Ochranu nelze potvrdit"
 }

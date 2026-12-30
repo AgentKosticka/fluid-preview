@@ -23,6 +23,18 @@ class PlannerTest {
         var under=Set.of(new Pos(2,0,0));
         assertTrue(BarrierComparison.between(open,predict(FORK,O,12,4,under,true),under).saved().isEmpty());
     }
+    @Test void aHiddenBypassCannotAwardAGreenCheck() {
+        var fragile=new Pos(3,0,0);var walls=Set.of(new Pos(1,0,0));var hidden=new Pos(1,0,2);
+        var path=Set.of(O,new Pos(1,0,0),new Pos(2,0,0),fragile,new Pos(0,0,1),new Pos(0,0,2),hidden,
+                new Pos(2,0,2),new Pos(3,0,2),new Pos(3,0,1));
+        View visible=p->Cell.of(p.y()>0?Type.AIR:p.equals(fragile)?Type.WASHABLE:path.contains(p)?Type.AIR:Type.WALL);
+        View obscured=p->p.equals(hidden)?Cell.of(Type.UNKNOWN):visible.read(p);
+        var reality=predict(visible,O,10,3,walls,true);assertTrue(reality.washouts().contains(fragile));
+        var open=predict(obscured,O,10,3);var blocked=predict(obscured,O,10,3,walls,true);
+        var estimated=BarrierComparison.between(open,blocked,walls);
+        assertTrue(estimated.partial());assertTrue(estimated.saved().isEmpty());assertEquals(0,estimated.keptDry());
+        assertTrue(estimated.unconfirmed().contains(fragile));
+    }
     @Test void aSliceNeverNeedsTwoExpensiveReadsAfterItsDeadline() {
         int[] reads={0};
         var job=new WaterSpread(p->{reads[0]++;return FORK.read(p);},O,12,4,Set.of(),true);
@@ -52,6 +64,35 @@ class PlannerTest {
         },O,10,3);
         assertEquals(SOURCE,r.wet().get(O).code());
         assertFalse(r.renewalMatters());
+    }
+    @Test void aDamCanRedirectTheExistingWaterfallAboveTheBucketAndWashAWire() {
+        var shelf=new Pos(-1,1,0);var target=new Pos(4,0,0);
+        View channel=p->{
+            if(p.z()!=0 || p.y()<0 || Math.abs(p.x())>5 || Math.abs(p.x())==1 && (p.y()==3||p.y()==0))return Cell.of(Type.WALL);
+            if(p.x()==0 && p.y()<=3)return Cell.water(p.y()==3?SOURCE:FALL);
+            if(p.equals(shelf))return Cell.of(Type.WASHABLE);
+            return Cell.of(Type.AIR);
+        };
+        var r=predict(channel,target,12,4,Set.of(O),true);
+        assertEquals(7,r.wet().get(shelf).amount());assertTrue(r.washouts().contains(shelf));
+        assertTrue(r.wet().get(new Pos(-2,0,0)).falling());
+        var cropped=predict(channel,target,12,1,Set.of(O),true);
+        assertTrue(cropped.partial(),"A live feeder beyond the top cannot be reported as a complete survey");
+    }
+    @Test void cornerAtAnOpenEdgeSlopesIntoDryAirNotThroughAWall() {
+        var p=new Pos(7,0,0);
+        var open=predict(q->Cell.of(q.y()<0?Type.WALL:Type.AIR),O,15,4);
+        assertEquals(1d/27,ForecastSurface.corner(open,p,1,1),.000001);
+        var wall=predict(q->Cell.of(q.y()<0 || q.equals(p.step(Step.EAST)) || q.equals(p.step(Step.SOUTH))?Type.WALL:Type.AIR),O,15,4);
+        assertEquals(1d/9,ForecastSurface.corner(wall,p,1,1),.000001);
+        assertEquals(1d/27,ForecastSurface.corner(open,p,1,1),.000001,"Cache leaked across forecasts");
+    }
+    @Test void theSurveyCannotLookAcrossAMissingChunkColumn() {
+        assertFalse(Sightline.loaded(1,.5,34,.5,(x,z)->x!=1));
+        assertFalse(Sightline.loaded(-15.5,-15.5,17.5,17.5,(x,z)->x!=0||z!=0));
+        assertTrue(Sightline.loaded(-15.5,-15.5,17.5,17.5,(x,z)->x!=-1||z!=1),"An unrelated bounding-box corner is not on this ray");
+        assertTrue(Sightline.loaded(1,.5,34,.5,(x,z)->true));
+        assertFalse(Sightline.loaded(16,1,16,34,(x,z)->x!=0||z!=1));
     }
     @Test void aGutterEndingAtABankIsNotAnUnsurveyedRoute() {
         for(var end:java.util.List.of(Type.WALL,Type.AIR,Type.UNKNOWN)) {

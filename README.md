@@ -12,9 +12,9 @@ Install the Fabric build for Minecraft Java 26.4.1 alongside Fabric API. No serv
 
 ## Would a dam help?
 
-With the pour pinned, aim as if you were placing a block and press **Shift + K**. If you rebind either key, use your own sneak and pin keys. You can also bind a separate barrier key. Compare the summary with the unobstructed pour: **Kept dry** counts blocks the water no longer reaches; **New spill** counts blocks it reaches instead. A check marks a fragile block the barrier would save. A block covered by the barrier itself does not count as saved.
+With the pour pinned, aim as if you were placing a block and press **Shift + K**. If you rebind either key, use your own sneak and pin keys. You can also bind a separate barrier key. Compare the summary with the unobstructed pour: **Kept dry** counts blocks the water no longer reaches; **New spill** counts blocks it reaches instead. A green check marks a fragile block the barrier would save on a complete survey. If a hidden route could still reach it, the preview shows an amber question mark instead and does not promise dry ground. A block covered by the barrier itself does not count as saved.
 
-Use the same shortcut at the same spot to remove the barrier. If the pin key conflicts with another mod, the preview asks you to rebind it rather than running both actions. You can try up to 16. Unpin the source or put the bucket away to clear the whole plan. The preview never places the barriers or changes the real water.
+Use the same shortcut at the same spot to remove the barrier. If the pin key conflicts with another mod, the preview asks you to rebind it rather than running both actions. A dam at the foot of a waterfall can divert water above your pour. You can try up to 16 barriers. Unpin the source or put the bucket away to clear the whole plan. The preview never places the barriers or changes the real water.
 
 ## Reading the water
 
@@ -27,7 +27,7 @@ Use the same shortcut at the same spot to remove the barrier. If the pin key con
 
 The preview estimates the settled result of **one water bucket** on stationary terrain. It reads loaded blocks within line of sight, performs its work in small client-thread slices and refreshes while you aim. It doesn't request chunks, place blocks or send mod packets. Put the bucket away or hide the HUD with F1 to dismiss the overlay.
 
-Waterlogging, drops, merging streams and washout are included. Lava reactions, moving blocks, item collisions, secondary redstone updates and server plugins are not. Existing currents can move while a forecast is being drawn. You can lower the survey's radius or depth in Mod Menu.
+Waterlogging, drops, merging streams and washout are included. Lava reactions, moving blocks, item collisions, secondary redstone updates and server plugins are not. Existing currents can move while a forecast is being drawn. You can lower the survey's horizontal or vertical reach in Mod Menu.
 
 ## Build and test
 

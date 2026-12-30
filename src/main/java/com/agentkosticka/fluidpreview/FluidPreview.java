@@ -44,7 +44,7 @@ public final class FluidPreview implements ClientModInitializer {
     private static KeyMapping pin, dam;
     private static ClientLevel lastLevel;
     private static int refresh;
-    private static boolean hadBucket;
+    private static boolean hadBucket,visibleThisHold,learnedPin,learnedBarrier,learnedTrace;
     private static long showKeysUntil;
     private static WaterSpread survey,withoutBarriers;
     private static WaterSpread.Result completedPlan;
@@ -75,7 +75,7 @@ public final class FluidPreview implements ClientModInitializer {
                 || bucket(mc).isEmpty()) {
             clear(); hadBucket=false; return;
         }
-        if(!hadBucket) {showKeysUntil=mc.level.getGameTime()+120;hadBucket=true;}
+        if(!hadBucket) {visibleThisHold=false;hadBucket=true;}
         if (mc.gui.screen()!=null || mc.gui.hud.isHidden() || CONFIG.opacity==0) { result=WaterSpread.Result.EMPTY; invalidate(); return; }
         var pick=mc.player.pick(mc.player.blockInteractionRange(),1,false);
         var hit=pick instanceof BlockHitResult b && b.getType()==HitResult.Type.BLOCK && !b.isWorldBorderHit()?b:null;
@@ -86,16 +86,16 @@ public final class FluidPreview implements ClientModInitializer {
         if(pinClick || damClick)showKeysUntil=mc.level.getGameTime()+100;
         if (pinClick) {
             if (pinned!=null) { clear(); say(mc,"unpin"); }
-            else if (target!=null) { pinned=target; invalidate(); say(mc,"pin"); }
+            else if (target!=null) { pinned=target; learnedPin=true; invalidate(); say(mc,"pin"); }
         }
         if (pinned!=null && mc.player.getEyePosition().distanceToSqr(Vec3.atCenterOf(Terrain.block(pinned)))>24*24) clear();
         if (damClick && pinned!=null && hit!=null) {
             var p=Terrain.pos(hit.getBlockPos().relative(hit.getDirection()));
             if (!p.equals(pinned) && Math.abs(p.x()-pinned.x())<=CONFIG.radius &&
-                    Math.abs(p.z()-pinned.z())<=CONFIG.radius && p.y()<=pinned.y() && p.y()>=pinned.y()-CONFIG.depth) {
-                if (DAMS.remove(p)) { result=WaterSpread.Result.EMPTY; invalidate(); }
+                    Math.abs(p.z()-pinned.z())<=CONFIG.radius && Math.abs(p.y()-pinned.y())<=CONFIG.depth) {
+                if (DAMS.remove(p)) { learnedBarrier=true; result=WaterSpread.Result.EMPTY; invalidate(); }
                 else if (DAMS.size()<16 && Terrain.classify(mc.level,Terrain.block(p),mc.level.getBlockState(Terrain.block(p))).admitsFlow()) {
-                    DAMS.add(p); result=WaterSpread.Result.EMPTY; invalidate();
+                    DAMS.add(p); learnedBarrier=true; result=WaterSpread.Result.EMPTY; invalidate();
                 } else if (DAMS.size()>=16) say(mc,"dam_limit");
             }
         }
@@ -126,6 +126,9 @@ public final class FluidPreview implements ClientModInitializer {
                 var compare=alternative==null?BarrierComparison.NONE:BarrierComparison.between(alternative,completedPlan,DAMS);
                 if(!completedPlan.equals(result)||!compare.equals(comparison))result=completedPlan;
                 comparison=compare;completedPlan=null;survey=null;withoutBarriers=null;refresh=10;
+                if(!visibleThisHold && (!result.wet().isEmpty()||!result.frozen().isEmpty())) {
+                    visibleThisHold=true;showKeysUntil=mc.level.getGameTime()+120;
+                }
             }
         }
         inspect(mc);
@@ -138,8 +141,10 @@ public final class FluidPreview implements ClientModInitializer {
         var hit=player.pick(24,1,false);
         double length=hit.getType()==HitResult.Type.MISS?24:Math.min(24,eye.distanceTo(hit.getLocation()));
         var cell=ForecastSurface.inspect(result,eye.x,eye.y,eye.z,v.x,v.y,v.z,length);
+        if(cell!=null && !Sightline.loaded(eye.x,eye.z,cell.x()+.5,cell.z()+.5,(x,z)->mc.level.hasChunkAt(x<<4,z<<4)))cell=null;
         if(inspectedResult!=result || !java.util.Objects.equals(cell,inspectedCell)) {
             inspectedResult=result;inspectedCell=cell;guide=cell==null?null:ForecastSurface.trace(result,cell);
+            if(guide!=null && !cell.equals(pinned) && guide.points().size()>1) learnedTrace=true;
         }
     }
     private static ItemStack bucket(Minecraft mc) {
@@ -147,13 +152,13 @@ public final class FluidPreview implements ClientModInitializer {
         var off=mc.player.getOffhandItem();
         if (main.is(Items.WATER_BUCKET)) return main;
         if (!off.is(Items.WATER_BUCKET)) return ItemStack.EMPTY;
-        // A standard pickaxe passes right-click through to the other hand. A block,
+        // Standard picks, swords and sticks pass a normal click through. A block,
         // hoe or pickaxe with a custom use component might consume that click instead.
-        boolean passivePick=main.is(ItemTags.PICKAXES) && main.getItem().getClass()==Item.class
+        boolean passiveTool=(main.is(ItemTags.PICKAXES) || main.is(ItemTags.SWORDS) || main.is(Items.STICK)) && main.getItem().getClass()==Item.class
                 && !main.has(DataComponents.BLOCK_TRANSFORMER) && !main.has(DataComponents.CONSUMABLE)
                 && !main.has(DataComponents.EQUIPPABLE) && !main.has(DataComponents.BLOCKS_ATTACKS)
                 && !main.has(DataComponents.KINETIC_WEAPON);
-        return main.isEmpty() || passivePick ? off : ItemStack.EMPTY;
+        return main.isEmpty() || passiveTool ? off : ItemStack.EMPTY;
     }
     private static boolean handlesClick(Minecraft mc, BlockPos p, BlockState state) {
         // Never call a block's use handler to find out: it could open a menu or change the world.
@@ -190,11 +195,15 @@ public final class FluidPreview implements ClientModInitializer {
         return false;
     }
     static Component keyHint(Minecraft mc) {
-        if(!CONFIG.hints || mc.level==null || mc.level.getGameTime()>showKeysUntil)return null;
+        if(!CONFIG.hints || mc.level==null)return null;
+        if((pinned==null?learnedPin:learnedBarrier) && mc.level.getGameTime()>showKeysUntil)return null;
         if(pin.isUnbound() || conflicts(mc,pin))return Component.translatable("fluid-preview.hud.bind_pin");
         if(pinned==null)return Component.translatable("fluid-preview.hud.pin_key",pin.getTranslatedKeyMessage());
         if(!dam.isUnbound() && !conflicts(mc,dam))return Component.translatable("fluid-preview.hud.dam_key",dam.getTranslatedKeyMessage());
         return Component.translatable("fluid-preview.hud.shift_dam",mc.options.keyShift.getTranslatedKeyMessage(),pin.getTranslatedKeyMessage());
+    }
+    static boolean suggestTrace() {
+        return CONFIG.hints && CONFIG.directions && pinned!=null && guide==null && !learnedTrace;
     }
     private static void say(Minecraft mc,String key) {
         if(CONFIG.summary && (key.equals("pin")||key.equals("unpin")))return;

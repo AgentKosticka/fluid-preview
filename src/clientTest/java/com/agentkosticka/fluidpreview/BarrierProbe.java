@@ -54,9 +54,14 @@ final class BarrierProbe {
                 net.minecraft.client.KeyMapping.click(pin);advance();
             }
             case 4->{
-                var delta=FluidPreview.comparison;if(wait<25 || !delta.saved().contains(Terrain.pos(base.east(2))))return false;
-                if(delta.diverted()<1 || delta.keptDry()<1 || !mc.level.getBlockState(base.east()).isAir()
-                    || !mc.level.getBlockState(base.east(2)).is(Blocks.REDSTONE_WIRE))throw new AssertionError("Barrier didn't protect the wire in preview only");
+                var delta=FluidPreview.comparison;var wire=Terrain.pos(base.east(2));
+                if(wait<25 || !delta.saved().contains(wire)&&!delta.unconfirmed().contains(wire))return false;
+                if(delta.partial()) {
+                    if(!delta.saved().isEmpty() || delta.keptDry()!=0 || delta.diverted()!=0)throw new AssertionError("Partial view promised dry ground");
+                }else if(delta.keptDry()<1||delta.diverted()<1)throw new AssertionError("Complete dam comparison missed the redirected spill");
+                if(!mc.level.getBlockState(base.east()).isAir()||!mc.level.getBlockState(base.east(2)).is(Blocks.REDSTONE_WIRE))
+                   throw new AssertionError("Virtual barrier changed the real wire or channel");
+                System.out.println("FLUID VISUAL dam comparison: "+delta);
                 net.minecraft.client.Screenshot.grab(mc.gameDirectory,"03-virtual-dam.png",mc.gameRenderer.mainRenderTarget(),1,c->{});
                 net.minecraft.client.KeyMapping.click(pin);advance();
             }
@@ -72,7 +77,7 @@ final class BarrierProbe {
                 if(wait<4)return false;
                 if(!FluidPreview.result.wet().isEmpty())throw new AssertionError("Hidden HUD continued to run the forecast");
                 mc.gui.hud.toggle();
-                System.out.println("FLUID VISUAL a hypothetical dam spared the wire, diverted water, and left both actual blocks alone");
+                System.out.println("FLUID VISUAL dam and wire stayed untouched; comparison certainty and F1 verified");
                 return true;
             }
         }

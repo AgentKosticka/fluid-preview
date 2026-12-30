@@ -6,8 +6,8 @@ import java.util.Set;
 import static com.agentkosticka.fluidpreview.WaterSpread.*;
 
 /** A virtual wall can save one bank and flood the other. Compare both routes from the same survey. */
-record BarrierComparison(int keptDry,int diverted,Set<Pos> saved,boolean partial) {
-    static final BarrierComparison NONE=new BarrierComparison(0,0,Set.of(),false);
+record BarrierComparison(int keptDry,int diverted,Set<Pos> saved,Set<Pos> unconfirmed,boolean partial) {
+    static final BarrierComparison NONE=new BarrierComparison(0,0,Set.of(),Set.of(),false);
     static BarrierComparison between(Result open,Result blocked,Set<Pos> dams) {
         int kept=0,diverted=0;var saved=new HashSet<Pos>();
         if(!open.limited() && !blocked.limited()) {
@@ -23,6 +23,13 @@ record BarrierComparison(int keptDry,int diverted,Set<Pos> saved,boolean partial
                 if(!e.getValue().wasWet() && !open.surface().containsKey(p) && !open.frozen().contains(p))diverted++;
             }
         }
-        return new BarrierComparison(kept,diverted,Set.copyOf(saved),open.partial()||blocked.partial());
+        boolean incomplete=open.partial()||blocked.partial()||open==Result.EMPTY||blocked==Result.EMPTY;
+        if(incomplete) {
+            // An unobserved route might still reach the component. Never use the
+            // green safety mark or promise dry ground on a partial comparison.
+            saved.clear();saved.addAll(open.washouts());saved.removeAll(blocked.washouts());saved.removeAll(dams);
+            return new BarrierComparison(0,0,Set.of(),Set.copyOf(saved),true);
+        }
+        return new BarrierComparison(kept,diverted,Set.copyOf(saved),Set.of(),false);
     }
 }

@@ -18,6 +18,8 @@ final class Terrain implements WaterSpread.View {
     private final ClientLevel world;
     private final LocalPlayer player;
     private final Vec3 eye;
+    private final java.util.Map<Long,Boolean> columns=new java.util.HashMap<>();
+    private long checkedAt=Long.MIN_VALUE;
 
     Terrain(ClientLevel world, LocalPlayer player) {
         this.world=world; this.player=player; this.eye=player.getEyePosition();
@@ -46,6 +48,9 @@ final class Terrain implements WaterSpread.View {
     }
 
     private boolean clear(BlockPos p,Vec3 target) {
+        long time=world.getGameTime();if(checkedAt!=time){columns.clear();checkedAt=time;}
+        if(!Sightline.loaded(eye.x,eye.z,target.x,target.z,(x,z)->columns.computeIfAbsent(
+                 ((long)x<<32)^(z&0xffffffffL), k->world.hasChunkAt(x<<4,z<<4))))return false;
         var hit=world.clip(new ClipContext(eye,target,ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,player));
         return hit.getType()==HitResult.Type.MISS || hit.getBlockPos().equals(p);
     }

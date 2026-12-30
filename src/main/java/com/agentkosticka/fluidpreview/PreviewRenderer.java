@@ -15,7 +15,10 @@ public final class PreviewRenderer {
     private PreviewRenderer() {}
     private record Tile(AABB bounds,Gizmo drawing) {}
     private static Result cached;
-    private static List<Tile> mesh=List.of();
+    private static List<Tile> mesh=List.of(),guideMesh=List.of();
+    private static ForecastSurface.Guide cachedGuide;
+    private static Result guideResult;
+    private static int guideOpacity;
     private static final int NEW=0x488eea,CHANGED=0x41d6b7,PALE=0xd4f4ff,AMBER=0xf5bd69,RED=0xff7767;
     public static boolean active() { return !net.minecraft.client.Minecraft.getInstance().gui.hud.isHidden() && FluidPreview.source!=null && (!FluidPreview.result.wet().isEmpty() || !FluidPreview.result.frozen().isEmpty()) && FluidPreview.CONFIG.opacity>0; }
     public static void draw(Frustum frustum) {
@@ -23,28 +26,39 @@ public final class PreviewRenderer {
         if(cached!=r) {cached=r; mesh=mesh(r,FluidPreview.source,config);}
         for(var t:mesh) if(frustum.isVisible(t.bounds)) Gizmos.addGizmo(t.drawing);
         var guide=FluidPreview.guide;
-        if(guide!=null && config.directions) {
-            Vec3 previous=null;
-            for(var p:guide.points()) {
-                Vec3 c=at(r,p,.5,.5,.070);
-                if(previous!=null && frustum.isVisible(new AABB(previous,c).inflate(.075))) {
-                    Gizmos.line(previous,c,color(0x163448,config.opacity*4),4.3f);
-                    Gizmos.line(previous.add(0,.002,0),c.add(0,.002,0),color(0xffffff,config.opacity*6),2.4f);
-                }
-                if(previous==null && frustum.isVisible(new AABB(Terrain.block(p)))) {
-                    Gizmos.circle(c,.17f,net.minecraft.gizmos.CircleGizmo.Plane.XZ,GizmoStyle.stroke(color(PALE,config.opacity*5),2));
-                }
-                previous=c;
+        if(guide==null || !config.directions){cachedGuide=null;guideResult=null;guideMesh=List.of();}
+        else {
+            if(cachedGuide!=guide||guideResult!=r||guideOpacity!=config.opacity){
+                cachedGuide=guide;guideResult=r;guideOpacity=config.opacity;guideMesh=guideMesh(r,guide,guideOpacity);
             }
-            if(previous!=null && guide.points().size()>1) {
-                var last=guide.points().getLast();
-                if(frustum.isVisible(new AABB(Terrain.block(last))))Gizmos.point(previous,color(PALE,config.opacity*6),5);
-            }
+            for(var t:guideMesh)if(frustum.isVisible(t.bounds))Gizmos.addGizmo(t.drawing);
         }
         for(var p:FluidPreview.DAMS) {
             var b=new AABB(Terrain.block(p)).deflate(.006);
             if(frustum.isVisible(b)) Gizmos.cuboid(b,GizmoStyle.strokeAndFill(color(AMBER,config.opacity*5),1.5f,color(AMBER,config.opacity/2)));
         }
+    }
+    private static List<Tile> guideMesh(Result r,ForecastSurface.Guide guide,int opacity) {
+        var built=new ArrayList<Tile>();Vec3 previous=null;
+        int pale=color(PALE,opacity*6),under=color(0x163448,opacity*4),light=color(0xffffff,opacity*6);
+        for(var p:guide.points()) {
+            Vec3 c=at(r,p,.5,.5,.070);
+            if(previous!=null){
+                Vec3 from=previous,litFrom=from.add(0,.002,0),litTo=c.add(0,.002,0);
+                built.add(new Tile(new AABB(from,c).inflate(.075),(g,f)->{
+                    g.addLine(from,c,under,4.3f);g.addLine(litFrom,litTo,light,2.4f);
+                }));
+            }else{
+                var ring=new Vec3[12];
+                for(int i=0;i<ring.length;i++){double a=i*Math.PI*2/ring.length;ring[i]=c.add(.17*Math.cos(a),0,.17*Math.sin(a));}
+                built.add(new Tile(new AABB(Terrain.block(p)),(g,f)->{for(int i=0;i<ring.length;i++)g.addLine(ring[i],ring[(i+1)%ring.length],pale,2);}));
+            }
+            previous=c;
+        }
+        if(previous!=null&&guide.points().size()>1) {
+            Vec3 end=previous;built.add(new Tile(new AABB(Terrain.block(guide.points().getLast())),(g,f)->g.addPoint(end,pale,5)));
+        }
+        return List.copyOf(built);
     }
     private static List<Tile> mesh(Result r,Pos source,Settings settings) {
         int a=settings.opacity*255/100;
@@ -137,6 +151,16 @@ public final class PreviewRenderer {
             Vec3 l=new Vec3(p.x()+.2,p.y()+.72,p.z()+.5),m=l.add(.19,0,.2),n=l.add(.61,0,-.2);
             int c=color(0xadf1b1,Math.min(255,3*a));
             tiles.add(new Tile(b,(g,f)->{g.addLine(l,m,c,2);g.addLine(m,n,c,2);}));
+        }
+        if(settings.washout)for(Pos p:FluidPreview.comparison.unconfirmed()) {
+            double y=p.y()+.72;
+            var a1=new Vec3(p.x()+.29,y,p.z()+.39);var a2=a1.add(.10,0,-.12);
+            var b1=a2.add(.22,0,0);var b2=b1.add(.07,0,.12);var tip=new Vec3(p.x()+.49,y,p.z()+.57);
+            var dot=tip.add(0,0,.14);int c=color(AMBER,Math.min(255,3*a));
+            tiles.add(new Tile(new AABB(Terrain.block(p)),(g,f)->{
+                g.addLine(a1,a2,c,2);g.addLine(a2,b1,c,2);g.addLine(b1,b2,c,2);
+                g.addLine(b2,tip,c,2);g.addPoint(dot,c,3);
+            }));
         }
         for(var e:r.drained().entrySet()) {
             var p=e.getKey();double y=p.y()+amount(e.getValue())/9d+.025;
