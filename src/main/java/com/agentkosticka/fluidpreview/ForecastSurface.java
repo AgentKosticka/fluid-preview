@@ -33,23 +33,37 @@ final class ForecastSurface {
         }
         return corners;
     }
-    private static int sample(Result r,java.util.Map<Pos,Integer> wet,Pos p,int mask) {
-        int w=wet.getOrDefault(p,0);
-        if(w==0)return (r.openCorners().getOrDefault(p,(byte)0)&mask)!=0?0:-1;
-        return wet.containsKey(p.step(Step.UP))?9:amount(w);
+    static boolean sameFamily(LiquidProfile a,LiquidProfile b) {
+        return a!=null && b!=null && a.id().equals(b.id());
+    }
+    private static LiquidProfile profile(java.util.Map<Pos,Integer> wet,java.util.Map<Pos,LiquidProfile> liquids,Pos p) {
+        // The amount map is authoritative; never invent liquid in a dry cell.
+        return wet.getOrDefault(p,0)>0?liquids.getOrDefault(p,LiquidProfile.WATER):null;
+    }
+    static LiquidProfile liquidAt(Result r,Pos p) {return profile(r.surface(),r.liquids(),p);}
+    static boolean sameFluid(Result r,Pos p,Pos q) {return sameFamily(liquidAt(r,p),liquidAt(r,q));}
+    private static int sample(Result r,java.util.Map<Pos,Integer> wet,java.util.Map<Pos,LiquidProfile> liquids,Pos p,int mask,LiquidProfile kind) {
+        int value=wet.getOrDefault(p,0);
+        if(value==0)return (r.openCorners().getOrDefault(p,(byte)0)&mask)!=0?0:-1;
+        if(!sameFamily(kind,profile(wet,liquids,p)))return -1; // A neighbouring liquid is not part of this surface.
+        return sameFamily(kind,profile(wet,liquids,p.step(Step.UP)))?9:amount(value);
     }
     private static Patch measure(Result r,Pos p,boolean before) {
-        var wet=before?r.oldSurface():r.surface();int mask=before?1:2;
-        int middle=sample(r,wet,p,mask);if(middle==9)return new Patch(1,1,1,1);
+        var wet=before?r.oldSurface():r.surface();
+        var liquids=before?r.oldLiquids():r.liquids();
+        var kind=profile(wet,liquids,p);
+        if(kind==null)return new Patch(0,0,0,0);
+        int mask=before?1:2;
+        int middle=sample(r,wet,liquids,p,mask,kind);if(middle==9)return new Patch(1,1,1,1);
         Pos n=p.step(Step.NORTH),s=p.step(Step.SOUTH),w=p.step(Step.WEST),e=p.step(Step.EAST);
-        int north=sample(r,wet,n,mask),south=sample(r,wet,s,mask),west=sample(r,wet,w,mask),east=sample(r,wet,e,mask);
-        return new Patch(blend(middle,north,west,sample(r,wet,n.step(Step.WEST),mask)),
-              blend(middle,north,east,sample(r,wet,n.step(Step.EAST),mask)),
-              blend(middle,south,west,sample(r,wet,s.step(Step.WEST),mask)),
-              blend(middle,south,east,sample(r,wet,s.step(Step.EAST),mask)));
+        int north=sample(r,wet,liquids,n,mask,kind),south=sample(r,wet,liquids,s,mask,kind),west=sample(r,wet,liquids,w,mask,kind),east=sample(r,wet,liquids,e,mask,kind);
+        return new Patch(blend(middle,north,west,sample(r,wet,liquids,n.step(Step.WEST),mask,kind)),
+              blend(middle,north,east,sample(r,wet,liquids,n.step(Step.EAST),mask,kind)),
+              blend(middle,south,west,sample(r,wet,liquids,s.step(Step.WEST),mask,kind)),
+              blend(middle,south,east,sample(r,wet,liquids,s.step(Step.EAST),mask,kind)));
     }
-    // Heights are ninths. Visible dry air contributes zero; solid/unknown samples
-    // are omitted. Diagonally adjacent water only joins through a wet side.
+    // Heights are ninths. Visible dry air contributes zero; solid/unknown/other-fluid samples
+    // are omitted. Diagonally adjacent liquid of the same family only joins through a wet side.
     private static double blend(int center,int a,int b,int diag) {
         if(a==9 || b==9 || (a>0||b>0)&&diag==9)return 1;
         if(a<=0&&b<=0)diag=-1;
@@ -72,7 +86,7 @@ final class ForecastSurface {
         }
         return null;
     }
-    enum End { STILL, DROP, BANK, DRY, EDGE, TURN, RANGE }
+    enum End { STILL, DROP, BANK, DRY, EDGE, TURN, RANGE, CONTACT }
     record Guide(List<Pos> points,End end) {}
     static Guide trace(Result r,Pos start) {
         var path=new ArrayList<Pos>();Set<Pos> seen=new HashSet<>();
@@ -90,12 +104,13 @@ final class ForecastSurface {
             double dt=Math.max(0,Math.min(tx,tz))+.00001;
             x+=vx*dt;z+=vz*dt;
             Pos next=new Pos((int)Math.floor(x),p.y(),(int)Math.floor(z));
-            if(p.x()!=next.x() && p.z()!=next.z() && !r.surface().containsKey(new Pos(p.x(),p.y(),next.z()))
-                    && !r.surface().containsKey(new Pos(next.x(),p.y(),p.z()))) return new Guide(List.copyOf(path),End.EDGE);
+            if(r.surface().containsKey(next)&&!sameFluid(r,p,next))return new Guide(List.copyOf(path),End.CONTACT);
+            if(p.x()!=next.x() && p.z()!=next.z() && !sameFluid(r,p,new Pos(p.x(),p.y(),next.z()))
+                    && !sameFluid(r,p,new Pos(next.x(),p.y(),p.z()))) return new Guide(List.copyOf(path),End.EDGE);
             if(!r.surface().containsKey(next)) {
                 var dry=r.dry().get(next);
                 if(dry==Dry.BANK)return new Guide(List.copyOf(path),End.BANK);
-                if(dry==Dry.GROUND && r.surface().containsKey(next.step(Step.DOWN)))return new Guide(List.copyOf(path),End.DROP);
+                if(dry==Dry.GROUND && sameFluid(r,p,next.step(Step.DOWN)))return new Guide(List.copyOf(path),End.DROP);
                 return new Guide(List.copyOf(path),dry==Dry.GROUND?End.DRY:End.EDGE);
             }
             if(seen.contains(next)) return new Guide(List.copyOf(path),End.TURN);

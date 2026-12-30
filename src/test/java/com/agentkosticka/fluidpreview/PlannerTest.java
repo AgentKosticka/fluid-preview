@@ -44,7 +44,9 @@ class PlannerTest {
         var original=Set.copyOf(inputs);inputs.clear();
         Result result=job.advance(Long.MAX_VALUE);
         assertEquals(original,result.placed());
-        assertTrue(result.partial()&&result.limited(),"A plan beyond the shared budget must say it is incomplete");
+        assertFalse(result.limited(),"The larger adaptive budget can now complete 16 ordinary separated pours");
+        var tall=predict(p->Cell.of(Type.AIR),java.util.List.copyOf(original),32,128,true);
+        assertTrue(tall.partial(),"A continuing fall at a true range/work boundary is incomplete");
         assertThrows(IllegalArgumentException.class,()->new WaterSpread(FORK,
              java.util.stream.IntStream.range(0,MAX_SOURCES+1).mapToObj(i->new Pos(i,0,0)).toList(),12,6,true));
     }

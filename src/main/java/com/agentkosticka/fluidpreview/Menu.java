@@ -44,7 +44,7 @@ public final class Menu implements ModMenuApi {
             display.addEntry(e.startBooleanToggle(t("enabled"),s.enabled).setDefaultValue(true).setSaveConsumer(v->s.enabled=v).build());
             display.addEntry(e.startIntSlider(t("opacity"),s.opacity,0,100).setDefaultValue(40)
                     .setTextGetter(v->Component.literal(v+"%")).setSaveConsumer(v->s.opacity=v).build());
-            display.addEntry(e.startBooleanToggle(t("washout"),s.washout).setDefaultValue(true).setSaveConsumer(v->s.washout=v).build());
+            display.addEntry(e.startBooleanToggle(t("washout"),s.washout).setDefaultValue(true).setTooltip(t("washout.tip")).setSaveConsumer(v->s.washout=v).build());
             display.addEntry(e.startBooleanToggle(t("directions"),s.directions).setDefaultValue(true)
                     .setTooltip(t("directions.tip")).setSaveConsumer(v->s.directions=v).build());
             display.addEntry(e.startBooleanToggle(t("boundaries"),s.boundaries).setDefaultValue(true)
@@ -53,8 +53,10 @@ public final class Menu implements ModMenuApi {
                     .setSaveConsumer(v->s.summary=v).build());
             display.addEntry(e.startBooleanToggle(t("renewable"),s.renewable).setDefaultValue(true)
                     .setTooltip(t("renewable.tip")).setSaveConsumer(v->s.renewable=v).build());
-            display.addEntry(e.startIntSlider(t("radius"),s.radius,4,16).setDefaultValue(12).setSaveConsumer(v->s.radius=v).build());
-            display.addEntry(e.startIntSlider(t("depth"),s.depth,1,12).setDefaultValue(6).setSaveConsumer(v->s.depth=v).build());
+            display.addEntry(e.startBooleanToggle(t("renewable_lava"),s.renewableLava).setDefaultValue(false)
+                    .setTooltip(t("renewable_lava.tip")).setSaveConsumer(v->s.renewableLava=v).build());
+            display.addEntry(e.startIntSlider(t("radius"),s.radius,4,Settings.MAX_RADIUS).setDefaultValue(Settings.DEFAULT_RADIUS).setSaveConsumer(v->s.radius=v).build());
+            display.addEntry(e.startIntSlider(t("depth"),s.depth,1,Settings.MAX_DEPTH).setDefaultValue(Settings.DEFAULT_DEPTH).setTooltip(t("depth.tip")).setSaveConsumer(v->s.depth=v).build());
             controls.addEntry(e.startTextDescription(t("controls.tip")).build());
             controls.addEntry(e.startBooleanToggle(t("hints"),s.hints).setDefaultValue(true).setSaveConsumer(v->s.hints=v).build());
             for (var key:FluidPreview.keys()) {

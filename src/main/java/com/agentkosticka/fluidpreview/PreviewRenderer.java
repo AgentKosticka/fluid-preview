@@ -1,46 +1,81 @@
 package com.agentkosticka.fluidpreview;
 
 import java.util.ArrayList;
+import java.util.HashSet;
+import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
 import java.util.List;
 import java.util.Set;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.gizmos.Gizmo;
-import net.minecraft.gizmos.GizmoStyle;
+import net.minecraft.gizmos.TextGizmo;
 import net.minecraft.gizmos.Gizmos;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import static com.agentkosticka.fluidpreview.WaterSpread.*;
 
-/** Draw the proposed water, not a row of boxes over every block in an existing river. */
+/** Draw the proposed liquid surface and local block interactions, not every existing fluid cell. */
 public final class PreviewRenderer {
     private PreviewRenderer() {}
-    private record Tile(AABB bounds,Gizmo drawing) {}
+    record Tile(AABB bounds,Gizmo drawing) {}
     private static Result cached;
     private static Set<Pos> cachedSaved=Set.of();
+    private record Style(int opacity,boolean washout,boolean directions,boolean boundaries) {}
+    private static Style cachedStyle;
     private static List<Tile> mesh=List.of(),guideMesh=List.of();
     private static ForecastSurface.Guide cachedGuide;
     private static Result guideResult;
     private static int guideOpacity;
+    private static final Long2ByteOpenHashMap loaded=new Long2ByteOpenHashMap();
     private static final int NEW=0x488eea,CHANGED=0x41d6b7,PALE=0xd4f4ff,AMBER=0xf5bd69,RED=0xff7767;
     public static boolean active() {
         var gui=net.minecraft.client.Minecraft.getInstance().gui;
         return gui.screen()==null&&!gui.hud.isHidden()&&FluidPreview.CONFIG.enabled&&FluidPreview.CONFIG.opacity>0&&
-            (!FluidPreview.result.wet().isEmpty()||!FluidPreview.result.frozen().isEmpty());
+            (!FluidPreview.result.wet().isEmpty()||!FluidPreview.result.frozen().isEmpty()||!FluidPreview.result.reactions().isEmpty()||
+             !FluidPreview.result.fireRisks().isEmpty()||!FluidPreview.result.drained().isEmpty()||!FluidPreview.result.washouts().isEmpty());
     }
     public static void draw(Frustum frustum) {
         var r=FluidPreview.result;var config=FluidPreview.CONFIG;
-        if(cached!=r||!cachedSaved.equals(FluidPreview.SAVED)) {
-            cached=r;cachedSaved=Set.copyOf(FluidPreview.SAVED);mesh=mesh(r,cachedSaved,config);
+        var shownSaved=FluidPreview.displaySaved();
+        var style=new Style(config.opacity,config.washout,config.directions,config.boundaries);
+        if(cached!=r||!cachedSaved.equals(shownSaved)||!style.equals(cachedStyle)) {
+            cached=r;cachedSaved=Set.copyOf(shownSaved);cachedStyle=style;mesh=mesh(r,cachedSaved,config);
         }
-        for(var t:mesh) if(frustum.isVisible(t.bounds)) Gizmos.addGizmo(t.drawing);
+        var mc=Minecraft.getInstance();
+        if(mc.level==null||mc.player==null)return;
+        var eye=mc.player.getEyePosition();
+        loaded.clear();
+        for(var t:mesh)if(visible(t,frustum,mc,eye,loaded,false))Gizmos.addGizmo(t.drawing);
         var guide=FluidPreview.guide;
         if(guide==null || !config.directions){cachedGuide=null;guideResult=null;guideMesh=List.of();}
         else {
             if(cachedGuide!=guide||guideResult!=r||guideOpacity!=config.opacity){
                 cachedGuide=guide;guideResult=r;guideOpacity=config.opacity;guideMesh=guideMesh(r,guide,guideOpacity);
             }
-            for(var t:guideMesh)if(frustum.isVisible(t.bounds))Gizmos.addGizmo(t.drawing);
+            for(var t:guideMesh)if(visible(t,frustum,mc,eye,loaded,true))Gizmos.addGizmo(t.drawing);
         }
+    }
+    private static boolean visible(Tile tile,Frustum frustum,Minecraft mc,Vec3 eye,Long2ByteOpenHashMap loaded,boolean whole) {
+        var b=tile.bounds;
+        if(!frustum.isVisible(b))return false;
+        double x=(b.minX+b.maxX)*.5,y=(b.minY+b.maxY)*.5,z=(b.minZ+b.maxZ)*.5;
+        if(eye.distanceToSqr(x,y,z)>160*160)return false;
+        // A retained survey may predate a chunk unload while the player moves.
+        // Query column presence only; depth testing still governs occlusion.
+        int cx=(int)Math.floor(x/16),cz=(int)Math.floor(z/16);
+        if(whole) {
+            int minX=(int)Math.floor(b.minX/16),maxX=(int)Math.floor(b.maxX/16);
+            int minZ=(int)Math.floor(b.minZ/16),maxZ=(int)Math.floor(b.maxZ/16);
+            for(int i=minX;i<=maxX;i++)for(int j=minZ;j<=maxZ;j++)if(!columnLoaded(mc,loaded,i,j))return false;
+            return true;
+        }
+        return columnLoaded(mc,loaded,cx,cz);
+    }
+    private static boolean columnLoaded(Minecraft mc,Long2ByteOpenHashMap loaded,int cx,int cz) {
+        long key=((long)cx<<32)^(cz&0xffffffffL);
+        byte known=loaded.get(key);
+        if(known==0){known=(byte)(mc.level.hasChunkAt(cx<<4,cz<<4)?1:-1);loaded.put(key,known);}
+        return known==1;
     }
     private static List<Tile> guideMesh(Result r,ForecastSurface.Guide guide,int opacity) {
         var built=new ArrayList<Tile>();Vec3 previous=null;
@@ -68,34 +103,40 @@ public final class PreviewRenderer {
         }
         return List.copyOf(built);
     }
-    private static List<Tile> mesh(Result r,Set<Pos> saved,Settings settings) {
+    static List<Tile> mesh(Result r,Set<Pos> saved,Settings settings) {
         int a=settings.opacity*255/100;
         var tiles=new ArrayList<Tile>();
         var cautions=new java.util.ArrayList<>(r.uncertainEdges());
         cautions.sort(java.util.Comparator.comparingInt(Pos::y).thenComparingInt(Pos::z).thenComparingInt(Pos::x));
-        var marked=new java.util.ArrayList<Pos>();
-        // One small warning per boundary stretch, rather than a yellow grid over the river.
-        for(var p:cautions)if(marked.stream().noneMatch(n->n.y()==p.y()&&Math.abs(n.x()-p.x())+Math.abs(n.z()-p.z())<=2))marked.add(p);
+        var marked=new HashSet<Pos>();var suppressed=new HashSet<Pos>();
+        // One small warning per boundary stretch, without a quadratic scan of
+        // earlier marks when a large waterfall reaches the survey edge.
+        for(var p:cautions)if(!suppressed.contains(p)) {
+            marked.add(p);
+            for(int x=-2;x<=2;x++)for(int z=-2;z<=2;z++)
+                if(Math.abs(x)+Math.abs(z)<=2)suppressed.add(new Pos(p.x()+x,p.y(),p.z()+z));
+        }
         for(var entry:r.wet().entrySet()) {
             Pos p=entry.getKey();Wet w=entry.getValue();
             boolean seed=r.placed().contains(p),noop=seed && w.before()==SOURCE && !w.changed(),risk=w.atRisk() && settings.washout;
             boolean uncertain=settings.boundaries && marked.contains(p);
-            int fill=color(w.wasWet()?CHANGED:NEW,a),edge=color(w.wasWet()?0x91f5dd:0x9fcdff,Math.min(255,2*a));
-            Vec3[] top={at(r,p,0,0,.012),at(r,p,0,1,.012),at(r,p,1,1,.012),at(r,p,1,0,.012)};
+            var palette=palette(w.liquid(),w.wasWet());
+            int fill=color(palette.fill,a),edge=color(palette.edge,Math.min(255,2*a));
+            Vec3[] top={surfaceAt(r,p,0,0,.012),surfaceAt(r,p,0,1,.012),surfaceAt(r,p,1,1,.012),surfaceAt(r,p,1,0,.012)};
             Vec3[] floor={new Vec3(p.x(),p.y()+.004,p.z()),new Vec3(p.x(),p.y()+.004,p.z()+1),
                 new Vec3(p.x()+1,p.y()+.004,p.z()+1),new Vec3(p.x()+1,p.y()+.004,p.z())};
             // W, S, E, N match the top face's four edges.
             Step[] borders={Step.WEST,Step.SOUTH,Step.EAST,Step.NORTH}; boolean[] rim=new boolean[4],side=new boolean[4];
             for(int i=0;i<4;i++) {
-                Pos n=p.step(borders[i]); var neighbour=r.wet().get(n);rim[i]=neighbour==null || w.wasWet()&&!neighbour.wasWet();side[i]=!r.surface().containsKey(n);
+                Pos n=p.step(borders[i]); var neighbour=r.wet().get(n);rim[i]=!ForecastSurface.sameFluid(r,p,n)||neighbour==null||w.wasWet()&&!neighbour.wasWet();side[i]=!r.surface().containsKey(n);
             }
-            boolean cap=!r.surface().containsKey(p.step(Step.UP));
-            var lines=new ArrayList<Stroke>(); int ink=color(w.wasWet()&&!seed?0x9feeda:PALE,Math.min(255,2*a));
+            boolean cap=!ForecastSurface.sameFluid(r,p,p.step(Step.UP));
+            var lines=new ArrayList<Stroke>(); int ink=color(palette.ink,Math.min(255,2*a));
             if(seed) {
                 int sourceInk=saved.contains(p)?color(0xffffff,Math.min(255,3*a)):ink;
                 diamond(r,p,.30,sourceInk,2.4f,lines);
                 // Inner diamond is a saved pour; the single outline belongs to
-                // the water bucket's current aim and moves with it.
+                // the bucket's current aim and moves with it.
                 if(saved.contains(p))diamond(r,p,.13,sourceInk,1.8f,lines);
             }
             else if(w.code()==SOURCE && w.before()!=SOURCE) diamond(r,p,.13,edge,1.8f,lines);
@@ -113,7 +154,7 @@ public final class PreviewRenderer {
                 lines.add(stroke(r,p,.5-dx-.62*dz,.5-dz+.62*dx,.5+dx,.5+dz,ink,1.4f));
                 lines.add(stroke(r,p,.5-dx+.62*dz,.5-dz-.62*dx,.5+dx,.5+dz,ink,1.4f));
             }
-            if(settings.directions && w.falling() && r.surface().containsKey(p.step(Step.UP)) && Math.floorMod(p.y(),2)==0) {
+            if(settings.directions && w.falling() && ForecastSurface.sameFluid(r,p,p.step(Step.UP)) && Math.floorMod(p.y(),2)==0) {
                 for(int i=0;i<4;i++) if(side[i]) {
                     int j=(i+1)%4;
                     var middle=floor[i].lerp(floor[j],.5).add(0,.38,0);
@@ -124,7 +165,7 @@ public final class PreviewRenderer {
             }
             // Marks for a lower forecast sit on the current waterline as well: the
             // real river is still drawn and may cover a lowered forecast underneath.
-            if(w.wasWet() && amount(w.before())>w.amount()) {
+            if(w.wasWet() && ForecastSurface.sameFamily(w.liquid(),w.priorLiquid()) && amount(w.before())>w.amount()) {
                 double old=p.y()+amount(w.before())/9d+.03;
                 lines.add(new Stroke(new Vec3(p.x()+.22,old,p.z()+.5),new Vec3(p.x()+.78,old,p.z()+.5),edge,2));
             }
@@ -140,33 +181,84 @@ public final class PreviewRenderer {
                 for(var line:lines) g.addLine(line.start,line.end,line.color,line.width);
             }));
         }
-        for(var p:r.frozen()) {
-            var b=new AABB(Terrain.block(p)).deflate(.012);
-            int ice=color(0xbdeeff,a/2),outline=color(0xe4f7ff,Math.min(255,2*a));
-            Vec3 nw=new Vec3(p.x()+.13,p.y()+.993,p.z()+.13),se=nw.add(.74,0,.74);
-            Vec3 sw=nw.add(0,0,.74),ne=nw.add(.74,0,0);
-            tiles.add(new Tile(b,(g,f)->{
-                g.addQuad(nw,sw,se,ne,ice);
-                g.addLine(nw,sw,outline,1.3f); g.addLine(sw,se,outline,1.3f);
-                g.addLine(ne,se,outline,1.3f); g.addLine(nw,ne,outline,1.3f);
-                g.addLine(nw,se,outline,1.6f); g.addLine(ne,sw,outline,1.6f);
-            }));
+        for(var entry:r.reactions().entrySet())addReaction(tiles,r,entry.getKey(),entry.getValue(),a);
+        for(var p:r.frozen())if(!r.reactions().containsKey(p))addReaction(tiles,r,p,Reaction.BRITTLE_ICE,a);
+        if(settings.washout)for(var p:r.fireRisks()) {
+            // Risk, not a forecast fire block. Face the player, with ordinary depth testing.
+            var b=new AABB(Terrain.block(p)).inflate(.08,.75,.08);
+            var point=new Vec3(p.x()+.5,p.y()+1.60,p.z()+.5);
+            var label=TextGizmo.Style.forColorAndCentered(color(0xffd26c,Math.min(255,4*a))).withScale(.85f);
+            tiles.add(new Tile(b,(g,f)->g.addText(point,"!",label)));
         }
         if(settings.washout)for(Pos p:r.washouts()) {
             if(r.wet().containsKey(p))continue; // Already marked on the water surface.
-            double y=p.y()+(r.frozen().contains(p)?1.005:.63);
+            double y=p.y()+((r.frozen().contains(p)||r.reactions().containsKey(p))?1.045:.63);
             Vec3 a1=new Vec3(p.x()+.25,y,p.z()+.25),a2=a1.add(.50,0,.50),b1=a1.add(.50,0,0),b2=a1.add(0,0,.50);
             int c=color(RED,Math.min(255,3*a));
             tiles.add(new Tile(new AABB(Terrain.block(p)).inflate(.02),(g,f)->{g.addLine(a1,a2,c,2.4f);g.addLine(b1,b2,c,2.4f);}));
         }
         for(var e:r.drained().entrySet()) {
-            var p=e.getKey();double y=p.y()+amount(e.getValue())/9d+.025;
+            var p=e.getKey();if(r.reactions().containsKey(p))continue;double y=p.y()+amount(e.getValue())/9d+.025;
             int c=color(AMBER,Math.min(255,2*a));
             var a1=new Vec3(p.x()+.19,y,p.z()+.54);var a2=new Vec3(p.x()+.47,y,p.z()+.26);
             var b1=new Vec3(p.x()+.53,y,p.z()+.74);var b2=new Vec3(p.x()+.81,y,p.z()+.46);
             tiles.add(new Tile(new AABB(Terrain.block(p)),(g,f)->{g.addLine(a1,a2,c,2);g.addLine(b1,b2,c,2);}));
         }
         return List.copyOf(tiles);
+    }
+    private record Palette(int fill,int edge,int ink) {}
+    private static Palette palette(LiquidProfile liquid,boolean changed) {
+        if(liquid==null||liquid.id().equals("minecraft:water"))
+            return changed?new Palette(CHANGED,0x91f5dd,0x9feeda):new Palette(NEW,0x9fcdff,PALE);
+        if(liquid.id().equals("minecraft:lava"))
+            return changed?new Palette(0xf09c43,0xffcb88,0xffdfae):new Palette(0xe56b27,0xffb779,0xffe6c6);
+        int rgb=liquid.color()&0xffffff;
+        return new Palette(changed?mix(rgb,0xffffff,.18):rgb,mix(rgb,0xffffff,.58),mix(rgb,0xffffff,.76));
+    }
+    private static int mix(int a,int b,double t) {
+        int r=(int)Math.round((a>>16&255)*(1-t)+(b>>16&255)*t);
+        int g=(int)Math.round((a>>8&255)*(1-t)+(b>>8&255)*t);
+        int v=(int)Math.round((a&255)*(1-t)+(b&255)*t);
+        return r<<16|g<<8|v;
+    }
+    private static void addReaction(List<Tile> tiles,Result r,Pos p,Reaction reaction,int alpha) {
+        // Solid predictions are small hatched blocks, differentiated by tint and
+        // a glyph matching the reaction name in the HUD. They never replace real blocks.
+        int rgb=switch(reaction) {
+            case OBSIDIAN->0x53476e;case COBBLESTONE->0x8c9791;case STONE->0xb9c2c8;
+            case BASALT->0x625e61;case BRITTLE_ICE->0xbdeeff;
+        };
+        String glyph=switch(reaction){case OBSIDIAN->"O";case COBBLESTONE->"C";case STONE->"S";case BASALT->"B";case BRITTLE_ICE->"I";};
+        int tint=color(rgb,Math.min(255,alpha+alpha/3)),ink=color(mix(rgb,0xffffff,.72),Math.min(255,3*alpha));
+        var b=new AABB(Terrain.block(p)).inflate(.025);
+        Vec3 nw=new Vec3(p.x()+.015,p.y()+1.014,p.z()+.015),sw=nw.add(0,0,.970),se=nw.add(.970,0,.970),ne=nw.add(.970,0,0);
+        Vec3[] top={nw,sw,se,ne};
+        var floor=new Vec3[]{nw.add(0,-1.01,0),sw.add(0,-1.01,0),se.add(0,-1.01,0),ne.add(0,-1.01,0)};
+        Step[] borders={Step.WEST,Step.SOUTH,Step.EAST,Step.NORTH};
+        boolean cap=!r.reactions().containsKey(p.step(Step.UP));
+        boolean[] sides=new boolean[4];
+        int adjacent=0;
+        for(int i=0;i<4;i++){var n=r.reactions().get(p.step(borders[i]));sides[i]=n==null;if(n==reaction)adjacent++;}
+        boolean label=cap&&(adjacent==0||Math.floorMod(p.x()+p.z(),2)==0);
+        var text=TextGizmo.Style.forColorAndCentered(ink).withScale(.39f);
+        var labelAt=new Vec3(p.x()+.5,p.y()+1.16,p.z()+.5);
+        var hatchA=nw.add(.19,.012,.19);var hatchB=nw.add(.79,.012,.79);
+        var hatchC=nw.add(.19,.012,.79);var hatchD=nw.add(.79,.012,.19);
+        tiles.add(new Tile(b.inflate(0,.35,0),(g,f)->{
+            if(cap){
+                g.addQuad(nw,sw,se,ne,tint);
+                g.addLine(hatchA,hatchB,ink,1.3f);
+                if(reaction==Reaction.BRITTLE_ICE)g.addLine(hatchC,hatchD,ink,1.3f);
+            }
+            for(int i=0;i<4;i++)if(sides[i]) {
+                int j=(i+1)%4;g.addQuad(top[j],top[i],floor[i],floor[j],tint);
+                if(cap)g.addLine(top[i],top[j],ink,1.35f);
+            }
+            if(label)g.addText(labelAt,glyph,text);
+        }));
+    }
+    private static Vec3 surfaceAt(Result r,Pos p,double x,double z,double lift) {
+        return new Vec3(p.x()+x,p.y()+ForecastSurface.height(r,p,x,z)+lift,p.z()+z);
     }
     private record Stroke(Vec3 start,Vec3 end,int color,float width){}
     private static Stroke stroke(Result r,Pos p,double x1,double z1,double x2,double z2,int color,float width) {
@@ -179,5 +271,5 @@ public final class PreviewRenderer {
     private static Vec3 at(Result r,Pos p,double x,double z,double lift) {
         return new Vec3(p.x()+x,p.y()+ForecastSurface.markHeight(r,p,x,z)+lift,p.z()+z);
     }
-    private static int color(int rgb,int alpha) {return rgb | (Math.clamp(alpha,0,255)<<24);}
+    private static int color(int rgb,int alpha) {return (rgb&0xffffff) | (Math.clamp(alpha,0,255)<<24);}
 }

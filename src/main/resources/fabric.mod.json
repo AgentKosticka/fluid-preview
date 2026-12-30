@@ -3,7 +3,7 @@
   "id": "fluid-preview",
   "version": "${version}",
   "name": "Fluid Preview",
-  "description": "Plan multiple water bucket placements and see their combined flow before pouring.",
+  "description": "Preview water, lava and compatible flowing liquids together before placing them.",
   "authors": ["Agent Kosticka"],
   "contact": {"sources":"https://github.com/AgentKosticka/fluid-preview","issues":"https://github.com/AgentKosticka/fluid-preview/issues"},
   "icon": "assets/fluid-preview/icon.png",

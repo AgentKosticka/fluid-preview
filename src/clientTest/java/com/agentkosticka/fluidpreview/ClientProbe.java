@@ -37,6 +37,11 @@ public final class ClientProbe implements ClientModInitializer {
     private final String[] cases={"flat floor","nearest drop","slab over one outlet","two-height spill","redstone washout","drop below the source","waterlogged slab source","two equally close outlets","source over open air"};
     private boolean started;
     private final MergeProbe merges=new MergeProbe();
+    private final LiquidProbe liquids=new LiquidProbe();
+    private boolean liquidsDone,modLiquidDone,controllerDone,mixedVisualDone;
+    private final ControllerLiquidsProbe controller=new ControllerLiquidsProbe();
+    private final MixedVisualProbe mixedVisual=new MixedVisualProbe();
+    private final ModLiquidProbe modLiquid=new ModLiquidProbe();
     private final VisualProbe visual=new VisualProbe();
     private final RedstoneClickProbe redstone=new RedstoneClickProbe();
     private final MultiPlanProbe plans=new MultiPlanProbe();
@@ -68,6 +73,18 @@ public final class ClientProbe implements ClientModInitializer {
         if(mc.gui.screen()!=null)return;
         mc.gui.toastManager().clear(); // Disposable fixtures unlock recipes; keep those toasts out of the screenshots.
         var server=mc.getSingleplayerServer(); if (server==null || server.isPublished()) throw new AssertionError("Local integrated world required");
+        if("mixedvisual".equals(System.getProperty("fluid.preview.probe"))){
+            if(mixedVisual.tick(mc)){System.out.println("FLUID PREVIEW PASS mixed liquid visual");mc.stop();}return;
+        }
+        if("controller".equals(System.getProperty("fluid.preview.probe"))){
+            if(controller.tick(mc)){System.out.println("FLUID PREVIEW PASS persistent tall and mixed plan");mc.stop();}return;
+        }
+        if("modded".equals(System.getProperty("fluid.preview.probe"))){
+            if(modLiquid.tick(mc)){System.out.println("FLUID PREVIEW PASS registered modded liquid");mc.stop();}return;
+        }
+        if("liquids".equals(System.getProperty("fluid.preview.probe"))){
+            if(liquids.tick(mc)){System.out.println("FLUID PREVIEW PASS native mixed liquids");mc.stop();}return;
+        }
         if ("clicks".equals(System.getProperty("fluid.preview.probe"))) {
             if(!redstoneDone)redstoneDone=redstone.tick(mc);
             else if(offhand.tick(mc)){System.out.println("FLUID PREVIEW PASS native redstone and offhand clicks");mc.stop();}return;
@@ -88,6 +105,10 @@ public final class ClientProbe implements ClientModInitializer {
         if (index==cases.length) {
             if(!handsDone) handsDone=testHands(mc);
             else if(!mergesDone) mergesDone=merges.tick(mc);
+            else if(!liquidsDone)liquidsDone=liquids.tick(mc);
+            else if(!modLiquidDone)modLiquidDone=modLiquid.tick(mc);
+            else if(!controllerDone)controllerDone=controller.tick(mc);
+            else if(!mixedVisualDone)mixedVisualDone=mixedVisual.tick(mc);
             else if(!visualDone)visualDone=visual.tick(mc);
             else if(!plansDone)plansDone=plans.tick(mc);
             else if(!redstoneDone)redstoneDone=redstone.tick(mc);
